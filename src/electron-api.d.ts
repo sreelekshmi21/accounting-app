@@ -1101,6 +1101,28 @@ export interface ElectronAPI {
     passedTests: number;
     results: Array<{ name: string; passed: boolean; message: string }>;
   }>;
+
+  /** Fetches authoritative Phase 15.8 Validation Dashboard data. */
+  getValidationDashboardData: (
+    financialYearId?: string,
+    options?: {
+      scope?: 'CONSOLIDATED' | 'UNIT' | 'ENTITY';
+      unitId?: string;
+      consolidationRunId?: string;
+      statusFilter?: string;
+      moduleFilter?: string;
+      searchQuery?: string;
+      previousFinancialYearId?: string;
+    },
+  ) => Promise<ValidationDashboardData>;
+
+  /** Runs Phase 15.8 Validation Dashboard automated tests. */
+  runValidationDashboardTests: () => Promise<{
+    allPassed: boolean;
+    totalTests: number;
+    passedTests: number;
+    results: Array<{ name: string; passed: boolean; message: string }>;
+  }>;
 }
 
 // ── Phase 7: Regrouping Engine Types ──────────────────────────────────────────
@@ -3176,6 +3198,53 @@ export interface BranchDivisionReconciliationDashboardData {
     status: string;
   } | null;
   accountingRuleNotice: string;
+}
+
+// ── Phase 15.8: Validation Dashboard Types ───────────────────────────────────
+
+export interface ValidationGateEvaluation {
+  canExport: boolean;
+  status: OverallValidationStatus | 'NOT_RUN';
+  reason?: string;
+  warningNotices: string[];
+}
+
+export interface ValidationKPISummary {
+  totalChecks: number;
+  passed: number;
+  warnings: number;
+  errors: number;
+  blocked: number;
+  overallGate: OverallValidationStatus | 'NOT_RUN';
+  canExport: boolean;
+  affectedUnitsCount: number;
+  criticalIssuesCount: number;
+}
+
+export interface ValidationDashboardData {
+  hasData: boolean;
+  validationNotRun: boolean;
+  financialYearId: string;
+  financialYearLabel: string;
+  previousFinancialYearId?: string;
+  previousFinancialYearLabel?: string;
+  scope: 'CONSOLIDATED' | 'UNIT';
+  unitId?: string;
+  unitName?: string;
+  entityName: string;
+  consolidationRunId?: string;
+  consolidationRunNumber?: string;
+  importBatchId?: string;
+  overallGate: OverallValidationStatus | 'NOT_RUN';
+  gateEvaluation: ValidationGateEvaluation;
+  summary: FinalValidationSummary;
+  kpiSummary: ValidationKPISummary;
+  results: FinalValidationResult[];
+  categoryGroups: FinalValidationCategoryGroup[];
+  availableStatuses: string[];
+  availableModules: string[];
+  reportingContext: ReportingContextData;
+  generatedAt: string;
 }
 
 declare global {

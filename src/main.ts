@@ -116,6 +116,8 @@ import {
   runUnitConsolidatedReportingTests as runUnitConsolidatedReportingTestsFromDb,
   getBranchDivisionReconciliationDashboardDataFromDb,
   runBranchDivisionReconciliationTests as runBranchDivisionReconciliationTestsFromDb,
+  getValidationDashboardDataFromDb,
+  runValidationDashboardTests as runValidationDashboardTestsFromDb,
   // Unit Management (Minimal)
   getUnits,
   createUnit,
@@ -927,6 +929,17 @@ ipcMain.handle('dashboard:getBranchDivisionReconciliation', async (_event, finan
 ipcMain.handle('dashboard:runBranchDivisionReconciliationTests', async () => {
   return runBranchDivisionReconciliationTestsFromDb();
 });
+
+/** Fetches authoritative Phase 15.8 Validation Dashboard data. */
+ipcMain.handle('dashboard:getValidationDashboardData', async (_event, financialYearId?: string, options?: any) => {
+  return getValidationDashboardDataFromDb(financialYearId, options);
+});
+
+/** Runs Phase 15.8 Validation Dashboard automated tests. */
+ipcMain.handle('dashboard:runValidationDashboardTests', async () => {
+  return runValidationDashboardTestsFromDb();
+});
+
 
 
 

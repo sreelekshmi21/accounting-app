@@ -597,6 +597,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Runs Phase 15.7 Branch/Division Reconciliation Dashboard automated tests. */
   runBranchDivisionReconciliationTests: () =>
     ipcRenderer.invoke('dashboard:runBranchDivisionReconciliationTests'),
+
+  /** Fetches authoritative Phase 15.8 Validation Dashboard data. */
+  getValidationDashboardData: (
+    financialYearId?: string,
+    options?: any,
+  ) => ipcRenderer.invoke('dashboard:getValidationDashboardData', financialYearId, options),
+
+  /** Runs Phase 15.8 Validation Dashboard automated tests. */
+  runValidationDashboardTests: () =>
+    ipcRenderer.invoke('dashboard:runValidationDashboardTests'),
 });
 
 

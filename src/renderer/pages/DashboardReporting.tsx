@@ -18,6 +18,7 @@ import BalanceSheetDashboard from '../components/dashboard/BalanceSheetDashboard
 import ComparativeReportingView from '../components/dashboard/ComparativeReportingView';
 import UnitConsolidatedReportingView from '../components/dashboard/UnitConsolidatedReportingView';
 import BranchDivisionReconciliationDashboard from '../components/dashboard/BranchDivisionReconciliationDashboard';
+import ValidationDashboard from '../components/dashboard/ValidationDashboard';
 
 interface DashboardReportingProps {
   onNavigateToFinancialStatements?: () => void;
@@ -79,8 +80,8 @@ const PHASE_15_ROADMAP: ModulePlaceholderCardProps[] = [
     icon: '✅',
     description: 'Phase 13 validation gate status, pipeline completeness metrics, and integrity checkpoints.',
     keyFeatures: ['Validation gate status (PASS / WARN / ERROR)', 'Pipeline blocker diagnostics', 'Unmapped ledger materiality alerts', 'Pre-publishing audit checks'],
-    status: 'Planned',
-    targetRelease: 'Coming in Phase 15.8',
+    status: 'Implemented',
+    targetRelease: 'Phase 15.8 (Active)',
   },
   {
     phase: '15.9',
@@ -377,8 +378,15 @@ function DashboardReportingContent({
         <BranchDivisionReconciliationDashboard
           onNavigateToConsolidation={onNavigateToConsolidation}
           onNavigateToFinancialStatementsWorkbench={onNavigateToFinancialStatements}
-          onNavigateToValidation={onNavigateToValidation}
+          onNavigateToValidation={onNavigateToValidation || (() => setActiveTab('validation'))}
           onNavigateToExport={onNavigateToExport}
+        />
+      ) : activeTab === 'validation' ? (
+        <ValidationDashboard
+          onNavigateToConsolidation={onNavigateToConsolidation}
+          onNavigateToFinancialStatementsWorkbench={onNavigateToFinancialStatements}
+          onNavigateToExport={onNavigateToExport}
+          onNavigateToNotes={onNavigateToNotes}
         />
       ) : activeTab !== 'dashboard' ? (
         renderModulePlaceholder(activeTab)

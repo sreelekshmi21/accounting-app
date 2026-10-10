@@ -173,6 +173,8 @@ import {
   runUnitConsolidatedReportingTests as runUnitConsolidatedReportingTestsImpl,
   compileBranchDivisionReconciliationDashboardData,
   runBranchDivisionReconciliationTests as runBranchDivisionReconciliationTestsImpl,
+  compileValidationDashboardData,
+  runValidationDashboardTests as runValidationDashboardTestsImpl,
 } from './dashboard-reporting-engine';
 import {
   type DashboardOverviewData,
@@ -182,6 +184,7 @@ import {
   type ComparativeReportingDashboardData,
   type UnitConsolidatedReportingData,
   type BranchDivisionReconciliationDashboardData,
+  type ValidationDashboardData,
   type ReportingScope,
 } from './electron-api';
 import { runExecutiveDashboardTests } from './test-dashboard-executive';
@@ -4143,6 +4146,33 @@ export function runBranchDivisionReconciliationTests(): {
   const database = getDatabase();
   return runBranchDivisionReconciliationTestsImpl(database);
 }
+
+export function getValidationDashboardDataFromDb(
+  financialYearId?: string,
+  options?: {
+    scope?: 'CONSOLIDATED' | 'UNIT' | 'ENTITY';
+    unitId?: string;
+    consolidationRunId?: string;
+    statusFilter?: string;
+    moduleFilter?: string;
+    searchQuery?: string;
+    previousFinancialYearId?: string;
+  },
+): ValidationDashboardData {
+  const database = getDatabase();
+  return compileValidationDashboardData(database, financialYearId, options);
+}
+
+export function runValidationDashboardTests(): {
+  allPassed: boolean;
+  totalTests: number;
+  passedTests: number;
+  results: Array<{ name: string; passed: boolean; message: string }>;
+} {
+  const database = getDatabase();
+  return runValidationDashboardTestsImpl(database);
+}
+
 
 
 
