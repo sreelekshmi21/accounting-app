@@ -1,9 +1,10 @@
 import React from 'react';
-import type { ExecutiveFinancialSummary } from '../../../electron-api';
+import type { ExecutiveFinancialSummary, FinancialDrilldownTargetType } from '../../../electron-api';
 
 interface ExecutiveKPIGridProps {
   summary: ExecutiveFinancialSummary;
   onNavigateToFinancialStatements?: () => void;
+  onDrilldown?: (targetType: FinancialDrilldownTargetType, targetId: string) => void;
 }
 
 export function formatINR(val: number | null | undefined, options?: { showSign?: boolean }): string {
@@ -32,6 +33,7 @@ export interface KPICardProps {
   pyFormatted?: string;
   pyChangeBadge?: React.ReactNode;
   themeClass: 'kpi-income' | 'kpi-expenditure' | 'kpi-surplus' | 'kpi-deficit' | 'kpi-assets' | 'kpi-liabilities' | 'kpi-funds';
+  onClick?: () => void;
 }
 
 export function KPICard({
@@ -47,9 +49,13 @@ export function KPICard({
   pyFormatted,
   pyChangeBadge,
   themeClass,
+  onClick,
 }: KPICardProps) {
   return (
-    <div className={`exec-kpi-card ${themeClass}`}>
+    <div
+      onClick={onClick}
+      className={`exec-kpi-card ${themeClass} ${onClick ? 'cursor-pointer hover:border-teal-500/50 hover:shadow-md transition-all' : ''}`}
+    >
       <div>
         <div className="exec-kpi-top">
           <div className="exec-kpi-title-row">
@@ -61,7 +67,14 @@ export function KPICard({
               <span className="exec-kpi-category">{category}</span>
             </div>
           </div>
-          <span className={`exec-kpi-pill pill-${badgeColor}`}>{badge}</span>
+          <div className="flex items-center gap-1.5">
+            {onClick && (
+              <span className="text-[10px] text-teal-400 font-bold px-1.5 py-0.5 rounded bg-slate-900/60 border border-teal-800/60" title="Click to drilldown">
+                🔍 Drill
+              </span>
+            )}
+            <span className={`exec-kpi-pill pill-${badgeColor}`}>{badge}</span>
+          </div>
         </div>
 
         <div
@@ -97,6 +110,7 @@ export function KPICard({
 export default function ExecutiveKPIGrid({
   summary,
   onNavigateToFinancialStatements,
+  onDrilldown,
 }: ExecutiveKPIGridProps) {
   const {
     totalIncome,
@@ -150,6 +164,7 @@ export default function ExecutiveKPIGrid({
             ) : undefined
           }
           themeClass="kpi-income"
+          onClick={onDrilldown ? () => onDrilldown('KPI', 'TOTAL_INCOME') : undefined}
         />
 
         {/* Card 2: Total Expenditure (Row 1, Col 2) */}
@@ -171,6 +186,7 @@ export default function ExecutiveKPIGrid({
             ) : undefined
           }
           themeClass="kpi-expenditure"
+          onClick={onDrilldown ? () => onDrilldown('KPI', 'TOTAL_EXPENDITURE') : undefined}
         />
 
         {/* Card 3: Net Surplus / Deficit (Row 1, Col 3) */}
@@ -186,6 +202,7 @@ export default function ExecutiveKPIGrid({
           pyAvailable={surplusDeficit.hasPY && surplusDeficit.pyAmount !== null}
           pyFormatted={surplusDeficit.pyAmount !== null ? formatINR(surplusDeficit.pyAmount) : undefined}
           themeClass={isNetSurplus ? 'kpi-surplus' : 'kpi-deficit'}
+          onClick={onDrilldown ? () => onDrilldown('KPI', 'NET_SURPLUS_DEFICIT') : undefined}
         />
 
         {/* Card 4: Total Assets (Row 2, Col 1) */}
@@ -200,6 +217,7 @@ export default function ExecutiveKPIGrid({
           pyAvailable={totalAssets.hasPY && totalAssets.pyAmount !== null}
           pyFormatted={totalAssets.pyAmount !== null ? formatINR(totalAssets.pyAmount) : undefined}
           themeClass="kpi-assets"
+          onClick={onDrilldown ? () => onDrilldown('KPI', 'TOTAL_ASSETS') : undefined}
         />
 
         {/* Card 5: Total Liabilities (Row 2, Col 2) */}
@@ -214,6 +232,7 @@ export default function ExecutiveKPIGrid({
           pyAvailable={totalLiabilities.hasPY && totalLiabilities.pyAmount !== null}
           pyFormatted={totalLiabilities.pyAmount !== null ? formatINR(totalLiabilities.pyAmount) : undefined}
           themeClass="kpi-liabilities"
+          onClick={onDrilldown ? () => onDrilldown('KPI', 'TOTAL_LIABILITIES') : undefined}
         />
 
         {/* Card 6: Funds & Reserves (Row 2, Col 3) */}
@@ -228,6 +247,7 @@ export default function ExecutiveKPIGrid({
           pyAvailable={fundsReserves.hasPY && fundsReserves.pyAmount !== null}
           pyFormatted={fundsReserves.pyAmount !== null ? formatINR(fundsReserves.pyAmount) : undefined}
           themeClass="kpi-funds"
+          onClick={onDrilldown ? () => onDrilldown('KPI', 'FUNDS_RESERVES') : undefined}
         />
       </div>
     </div>

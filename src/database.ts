@@ -186,9 +186,15 @@ import {
   type BranchDivisionReconciliationDashboardData,
   type ValidationDashboardData,
   type ReportingScope,
+  type FinancialDrilldownRequest,
+  type FinancialDrilldownResult,
 } from './electron-api';
 import { runExecutiveDashboardTests } from './test-dashboard-executive';
 import { runIncomeExpenditureTests as runIncomeExpenditureTestsImpl } from './test-income-expenditure-dashboard';
+import {
+  getFinancialDrilldown,
+  runDrilldownEngineTests,
+} from './drilldown-reporting-engine';
 
 /** The singleton database instance. */
 let db: Database.Database | null = null;
@@ -4172,6 +4178,26 @@ export function runValidationDashboardTests(): {
   const database = getDatabase();
   return runValidationDashboardTestsImpl(database);
 }
+
+// ── Phase 15.9: Financial Drilldown Reporting Module ─────────────────────────
+
+export function getFinancialDrilldownFromDb(
+  request: FinancialDrilldownRequest,
+): FinancialDrilldownResult {
+  const database = getDatabase();
+  return getFinancialDrilldown(database, request);
+}
+
+export function runDrilldownTestsFromDb(): {
+  allPassed: boolean;
+  totalTests: number;
+  passedTests: number;
+  results: Array<{ name: string; passed: boolean; message: string }>;
+} {
+  const database = getDatabase();
+  return runDrilldownEngineTests(database);
+}
+
 
 
 

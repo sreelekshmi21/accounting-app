@@ -429,7 +429,7 @@ export function runComparativeReportingTests(database?: Database.Database): {
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-comparative-reporting')) {
   console.log('====================================================');
   console.log(' Phase 15.5: CY/PY Comparative Reporting Tests');
   console.log('====================================================');

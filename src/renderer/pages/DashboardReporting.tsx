@@ -19,6 +19,8 @@ import ComparativeReportingView from '../components/dashboard/ComparativeReporti
 import UnitConsolidatedReportingView from '../components/dashboard/UnitConsolidatedReportingView';
 import BranchDivisionReconciliationDashboard from '../components/dashboard/BranchDivisionReconciliationDashboard';
 import ValidationDashboard from '../components/dashboard/ValidationDashboard';
+import FinancialDrilldownModal from '../components/dashboard/FinancialDrilldownModal';
+import type { FinancialDrilldownRequest, FinancialDrilldownTargetType } from '../../electron-api';
 
 interface DashboardReportingProps {
   onNavigateToFinancialStatements?: () => void;
@@ -89,8 +91,8 @@ const PHASE_15_ROADMAP: ModulePlaceholderCardProps[] = [
     icon: '🔍',
     description: 'Deep ledger-level drill-down from statement lines to Notes, FSLIs, and original Tally transactions.',
     keyFeatures: ['Interactive statement-to-ledger trace', 'FSLI grouping exploration', 'Provenance audit trail inspect', 'Transaction voucher breakdown'],
-    status: 'Planned',
-    targetRelease: 'Coming in Phase 15.9',
+    status: 'Implemented',
+    targetRelease: 'Phase 15.9 (Active)',
   },
   {
     phase: '15.10',
@@ -115,7 +117,9 @@ function DashboardReportingContent({
     financialYearLabel,
     scope,
     entityName,
+    unitId,
     unitName,
+    consolidationRunId,
     financialYears,
     units,
     overviewData,
@@ -127,14 +131,32 @@ function DashboardReportingContent({
 
   const [activeTab, setActiveTab] = useState<ReportingModuleTab>('dashboard');
   const [statementType, setStatementType] = useState<'BALANCE_SHEET' | 'INCOME_EXPENDITURE'>('BALANCE_SHEET');
-  const [runningTests, setRunningTests] = useState<'foundation' | 'executive' | null>(null);
+  const [runningTests, setRunningTests] = useState<'foundation' | 'executive' | 'drilldown' | null>(null);
   const [testResults, setTestResults] = useState<{
-    suite: '15.1' | '15.2';
+    suite: '15.1' | '15.2' | '15.9';
     allPassed: boolean;
     totalTests: number;
     passedTests: number;
     results: Array<{ name: string; passed: boolean; message: string }>;
   } | null>(null);
+
+  // Phase 15.9 Drilldown Modal state
+  const [drillModalOpen, setDrillModalOpen] = useState<boolean>(false);
+  const [drillRequest, setDrillRequest] = useState<FinancialDrilldownRequest | null>(null);
+
+  const handleOpenDrilldown = (targetType: FinancialDrilldownTargetType, targetId: string) => {
+    if (!financialYearId) return;
+    setDrillRequest({
+      financialYearId,
+      scope: scope === 'UNIT' ? 'UNIT' : 'CONSOLIDATED',
+      unitId: scope === 'UNIT' ? unitId : undefined,
+      consolidationRunId: scope === 'CONSOLIDATED' ? consolidationRunId : undefined,
+      previousFinancialYearId: (overviewData as any)?.previousFinancialYearId || undefined,
+      targetType,
+      targetId,
+    });
+    setDrillModalOpen(true);
+  };
 
   const handleRunFoundationTests = async () => {
     try {
@@ -159,6 +181,20 @@ function DashboardReportingContent({
       }
     } catch (err: unknown) {
       console.error('Executive test execution failed:', err);
+    } finally {
+      setRunningTests(null);
+    }
+  };
+
+  const handleRunDrilldownTests = async () => {
+    try {
+      setRunningTests('drilldown');
+      if (window.electronAPI?.runDrilldownTests) {
+        const res = await window.electronAPI.runDrilldownTests();
+        setTestResults({ suite: '15.9', ...res });
+      }
+    } catch (err: unknown) {
+      console.error('Drilldown test execution failed:', err);
     } finally {
       setRunningTests(null);
     }
@@ -473,6 +509,7 @@ function DashboardReportingContent({
               <ExecutiveKPIGrid
                 summary={execSummary}
                 onNavigateToFinancialStatements={onNavigateToFinancialStatements}
+                onDrilldown={handleOpenDrilldown}
               />
 
               {/* Visual Comparisons: Income vs Expenditure & Balance Sheet Position */}
@@ -634,6 +671,15 @@ function DashboardReportingContent({
                   <span>{runningTests === 'executive' ? '⏳' : '📊'}</span>
                   <span>{runningTests === 'executive' ? 'Running…' : 'Run Phase 15.2 Tests'}</span>
                 </button>
+
+                <button
+                  onClick={handleRunDrilldownTests}
+                  disabled={runningTests !== null}
+                  className="px-3 py-1.5 bg-indigo-800/80 hover:bg-indigo-700 text-indigo-100 text-xs font-bold rounded-lg border border-indigo-600/70 transition-all flex items-center gap-1.5 shadow-sm"
+                >
+                  <span>{runningTests === 'drilldown' ? '⏳' : '🔍'}</span>
+                  <span>{runningTests === 'drilldown' ? 'Running…' : 'Run Phase 15.9 Tests'}</span>
+                </button>
               </div>
             }
           >
@@ -680,6 +726,13 @@ function DashboardReportingContent({
           </DashboardSection>
         </div>
       )}
+
+      {/* Phase 15.9 Financial Drilldown Modal */}
+      <FinancialDrilldownModal
+        isOpen={drillModalOpen}
+        onClose={() => setDrillModalOpen(false)}
+        initialRequest={drillRequest}
+      />
     </DashboardLayout>
   );
 }

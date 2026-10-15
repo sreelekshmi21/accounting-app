@@ -1123,6 +1123,18 @@ export interface ElectronAPI {
     passedTests: number;
     results: Array<{ name: string; passed: boolean; message: string }>;
   }>;
+
+  // ── Phase 15.9: Drilldown Reporting Module IPC ──────────────────────────────
+  /** Fetches end-to-end multi-tier drilldown dataset for KPI, Statement Line, Note, Node, FSLI, or Ledger. */
+  getFinancialDrilldown: (request: FinancialDrilldownRequest) => Promise<FinancialDrilldownResult>;
+
+  /** Runs Phase 15.9 Drilldown Reporting Module automated verification tests. */
+  runDrilldownTests: () => Promise<{
+    allPassed: boolean;
+    totalTests: number;
+    passedTests: number;
+    results: Array<{ name: string; passed: boolean; message: string }>;
+  }>;
 }
 
 // ── Phase 7: Regrouping Engine Types ──────────────────────────────────────────
@@ -3245,6 +3257,254 @@ export interface ValidationDashboardData {
   availableModules: string[];
   reportingContext: ReportingContextData;
   generatedAt: string;
+}
+
+// ── Phase 15.9: Drilldown Reporting Module Types ──────────────────────────────
+
+export type FinancialDrilldownTargetType =
+  | 'KPI'
+  | 'STATEMENT_LINE'
+  | 'NOTE'
+  | 'REPORTING_NODE'
+  | 'FSLI'
+  | 'LEDGER';
+
+export interface FinancialDrilldownRequest {
+  financialYearId: string;
+  scope?: ReportingScope;
+  unitId?: string;
+  consolidationRunId?: string;
+  previousFinancialYearId?: string;
+  targetType: FinancialDrilldownTargetType;
+  targetId: string;
+  noteLineId?: string;
+}
+
+export interface DrilldownBreadcrumb {
+  level: 'KPI' | 'STATEMENT' | 'NOTE' | 'NODE' | 'FSLI' | 'LEDGER';
+  id: string;
+  label: string;
+  amountCY?: number | null;
+}
+
+export interface DrilldownComponentLine {
+  id: string;
+  type: 'STATEMENT_LINE' | 'NOTE_LINE' | 'NODE' | 'FSLI' | 'SUBTOTAL' | 'TOTAL' | 'FORMULA';
+  label: string;
+  reference?: string;
+  nodeCode?: string;
+  fsliCode?: string;
+  noteNumber?: number;
+  statementLineId?: string;
+  depth: number;
+  cyAmount: number | null;
+  pyAmount: number | null;
+  hasPY: boolean;
+  changeAmount: number | null;
+  changePercent: number | null;
+  status: DataStatus | 'NO_DATA';
+  ledgerCount?: number;
+  isClickable: boolean;
+  targetType?: FinancialDrilldownTargetType;
+  targetId?: string;
+}
+
+export interface DrilldownNodeContribution {
+  nodeCode: string;
+  nodeName: string;
+  scheduleCode: string;
+  scheduleNumber: number;
+  statementCode: 'BS' | 'IE';
+  nodeType: string;
+  balanceNature: string;
+  cyDebit: number;
+  cyCredit: number;
+  cyNet: number;
+  pyDebit: number;
+  pyCredit: number;
+  pyNet: number;
+  hasPY: boolean;
+  ledgerCount: number;
+  parentNodeCode?: string;
+  childNodes?: DrilldownNodeContribution[];
+}
+
+export interface DrilldownFSLIContribution {
+  fsliId: string;
+  fsliCode: string;
+  fsliName: string;
+  category: string;
+  subCategory: string | null;
+  reportingNodeCode: string;
+  reportingNodeName: string;
+  cyDebit: number;
+  cyCredit: number;
+  cyNet: number;
+  pyDebit: number;
+  pyCredit: number;
+  pyNet: number;
+  hasPY: boolean;
+  ledgerCount: number;
+  status: 'Mapped' | 'Unmapped';
+}
+
+export interface DrilldownAdjustmentDetail {
+  adjustmentId: string;
+  adjustmentNumber: string;
+  adjustmentDate: string;
+  adjustmentType: string;
+  narration: string;
+  status: string;
+  unitId: string;
+  unitName: string;
+  debit: number;
+  credit: number;
+  netImpact: number;
+  ledgerId?: string | null;
+  ledgerName?: string;
+  fsliCode?: string;
+  reversalOfId?: string | null;
+  reversedById?: string | null;
+  isReversal: boolean;
+  effectOnReporting: string;
+}
+
+export interface DrilldownEliminationDetail {
+  eliminationId: string;
+  eliminationNumber: string;
+  sourceUnitId: string;
+  sourceUnitName: string;
+  counterpartyUnitId?: string | null;
+  counterpartyUnitName?: string | null;
+  internalAccountType: string;
+  debitAmount: number;
+  creditAmount: number;
+  eliminatedAmount: number;
+  unmatchedAmount: number;
+  status: string;
+  matchStatus: string;
+  effectOnConsolidated: string;
+}
+
+export interface DrilldownUnitContribution {
+  unitId: string;
+  unitName: string;
+  cyDebit: number;
+  cyCredit: number;
+  cyNet: number;
+  pyNet: number | null;
+  ledgerCount: number;
+  eliminationAmount: number;
+  finalConsolidatedAmount: number;
+}
+
+export interface DrilldownLedgerDetail {
+  ledgerId: string;
+  ledgerName: string;
+  ledgerCode?: string | null;
+  tallyGroupName?: string | null;
+  unitId: string;
+  unitName: string;
+  financialYearId: string;
+  financialYearLabel: string;
+  openingDebit: number;
+  openingCredit: number;
+  openingBalance: number;
+  debitTotal: number;
+  creditTotal: number;
+  closingDebit: number;
+  closingCredit: number;
+  closingBalance: number;
+  cyReportedContribution: number;
+  pyReportedContribution: number | null;
+  hasPY: boolean;
+  fsliId: string | null;
+  fsliCode: string;
+  fsliName: string;
+  nodeCode: string;
+  nodeName: string;
+  mappingStatus: string;
+  classificationStatus?: string;
+  regroupingStatus?: string;
+  mappingPath: string;
+  hasAdjustments: boolean;
+  adjustmentImpact: number;
+  hasEliminations: boolean;
+  eliminationImpact: number;
+}
+
+export interface DrilldownValidationNotice {
+  validationId: string;
+  severity: 'PASS' | 'WARNING' | 'ERROR';
+  category: string;
+  description: string;
+  resolution: string;
+  expected?: number | string | null;
+  actual?: number | string | null;
+  difference?: number | null;
+  affectedLedger?: string | null;
+}
+
+export interface FinancialDrilldownResult {
+  request: FinancialDrilldownRequest;
+  context: {
+    entityId: string;
+    entityName: string;
+    financialYearId: string;
+    financialYearLabel: string;
+    previousFinancialYearId?: string;
+    previousFinancialYearLabel?: string;
+    scope: ReportingScope;
+    unitId?: string;
+    unitName?: string;
+    consolidationRunId?: string;
+  };
+  target: {
+    targetType: FinancialDrilldownTargetType;
+    targetId: string;
+    title: string;
+    subtitle: string;
+    reportedAmountCY: number | null;
+    reportedAmountPY: number | null;
+    hasPY: boolean;
+    changeAmount: number | null;
+    changePercent: number | null;
+    statementCode?: 'BS' | 'IE';
+    noteNumber?: number;
+    nodeCode?: string;
+    fsliCode?: string;
+    calculationFormula?: string;
+    isBalanced?: boolean;
+    reconciliationStatus?: 'RECONCILED' | 'MISMATCH' | 'SOURCE_MISSING' | 'NOT_APPLICABLE' | 'UNRECONCILED';
+    reconciliationDifference?: number;
+  };
+  breadcrumbs: DrilldownBreadcrumb[];
+  components: DrilldownComponentLine[];
+  nodes: DrilldownNodeContribution[];
+  fslis: DrilldownFSLIContribution[];
+  ledgers: DrilldownLedgerDetail[];
+  adjustments: DrilldownAdjustmentDetail[];
+  unitContributions: DrilldownUnitContribution[];
+  eliminations: DrilldownEliminationDetail[];
+  branchDivisionReconciliation?: {
+    isReconciled: boolean;
+    internalDifference: number;
+    branchDivisionDebit: number;
+    branchDivisionCredit: number;
+    santhigiriHODebit: number;
+    santhigiriHOCredit: number;
+    statusNotice: string;
+  } | null;
+  validationNotices: DrilldownValidationNotice[];
+  summary: {
+    totalLedgerCount: number;
+    totalFSLICount: number;
+    totalNodeCount: number;
+    totalAdjustmentsCount: number;
+    totalEliminationsCount: number;
+    hasUnmappedLedgers: boolean;
+    unmappedLedgersCount: number;
+  };
 }
 
 declare global {

@@ -449,7 +449,7 @@ export function runExecutiveDashboardTests(database?: Database.Database): {
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-dashboard-executive')) {
   console.log('====================================================');
   console.log(' Phase 15.2: Executive Financial Dashboard Tests');
   console.log('====================================================');

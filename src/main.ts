@@ -118,6 +118,9 @@ import {
   runBranchDivisionReconciliationTests as runBranchDivisionReconciliationTestsFromDb,
   getValidationDashboardDataFromDb,
   runValidationDashboardTests as runValidationDashboardTestsFromDb,
+  // Phase 15.9
+  getFinancialDrilldownFromDb,
+  runDrilldownTestsFromDb,
   // Unit Management (Minimal)
   getUnits,
   createUnit,
@@ -938,6 +941,17 @@ ipcMain.handle('dashboard:getValidationDashboardData', async (_event, financialY
 /** Runs Phase 15.8 Validation Dashboard automated tests. */
 ipcMain.handle('dashboard:runValidationDashboardTests', async () => {
   return runValidationDashboardTestsFromDb();
+});
+
+// ── Phase 15.9: Drilldown Reporting Module IPC ──────────────────────────────
+/** Fetches end-to-end multi-tier drilldown dataset for KPI, Statement Line, Note, Node, FSLI, or Ledger. */
+ipcMain.handle('dashboard:getFinancialDrilldown', async (_event, request: any) => {
+  return getFinancialDrilldownFromDb(request);
+});
+
+/** Runs Phase 15.9 Drilldown Reporting Module automated verification tests. */
+ipcMain.handle('dashboard:runDrilldownTests', async () => {
+  return runDrilldownTestsFromDb();
 });
 
 

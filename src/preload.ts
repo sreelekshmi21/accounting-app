@@ -607,6 +607,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Runs Phase 15.8 Validation Dashboard automated tests. */
   runValidationDashboardTests: () =>
     ipcRenderer.invoke('dashboard:runValidationDashboardTests'),
+
+  // ── Phase 15.9: Drilldown Reporting Module IPC ──────────────────────────────
+  /** Fetches end-to-end multi-tier drilldown dataset for KPI, Statement Line, Note, Node, FSLI, or Ledger. */
+  getFinancialDrilldown: (request: any) =>
+    ipcRenderer.invoke('dashboard:getFinancialDrilldown', request),
+
+  /** Runs Phase 15.9 Drilldown Reporting Module automated verification tests. */
+  runDrilldownTests: () =>
+    ipcRenderer.invoke('dashboard:runDrilldownTests'),
 });
 
 
