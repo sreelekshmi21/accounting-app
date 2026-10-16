@@ -15,28 +15,17 @@ import FinancialStatementsWorkbench from './pages/FinancialStatementsWorkbench';
 import FinalValidationWorkbench from './pages/FinalValidationWorkbench';
 import ExportWorkbench from './pages/ExportWorkbench';
 import DashboardReporting from './pages/DashboardReporting';
+import ReportingCentre from './pages/ReportingCentre';
+import { ReportingProvider } from './context/ReportingContext';
 import type { TrialBalanceImportResult } from '../electron-api';
+import type { AppPage, ReportNavigationTarget } from '../report-catalogue-registry';
 
-/** Pages available in the app. */
-export type AppPage =
-    | 'dashboard-reporting'
-    | 'dashboard'
-    | 'trial-balance'
-    | 'mapping'
-    | 'unmapped-tracker'
-    | 'classification'
-    | 'regrouping'
-    | 'adjustments'
-    | 'consolidation'
-    | 'reporting-hierarchy'
-    | 'notes-schedules'
-    | 'financial-statements'
-    | 'final-validation'
-    | 'export-engine';
+export type { AppPage };
 
 export default function App() {
-    const [activePage, setActivePage] = useState<AppPage>('dashboard-reporting');
+    const [activePage, setActivePage] = useState<AppPage>('reporting-centre');
     const [importResult, setImportResult] = useState<TrialBalanceImportResult | null>(null);
+    const [navOptions, setNavOptions] = useState<ReportNavigationTarget | null>(null);
 
     /**
      * Called after import or batch load/delete — stores the result and
@@ -47,8 +36,24 @@ export default function App() {
         setActivePage('trial-balance');
     };
 
+    /**
+     * Centralized report launch handler from Reporting Centre or other workbenches.
+     */
+    const handleNavigateToReport = (target: ReportNavigationTarget) => {
+        setNavOptions(target);
+        setActivePage(target.page);
+    };
+
     const renderPage = () => {
         switch (activePage) {
+            case 'reporting-centre':
+                return (
+                    <ReportingCentre
+                        onNavigateToReport={handleNavigateToReport}
+                        onNavigateToExport={() => setActivePage('export-engine')}
+                        onNavigateToValidation={() => setActivePage('final-validation')}
+                    />
+                );
             case 'dashboard-reporting':
                 return (
                     <DashboardReporting
@@ -57,6 +62,9 @@ export default function App() {
                         onNavigateToConsolidation={() => setActivePage('consolidation')}
                         onNavigateToExport={() => setActivePage('export-engine')}
                         onNavigateToNotes={() => setActivePage('notes-schedules')}
+                        onNavigateToReportingCentre={() => setActivePage('reporting-centre')}
+                        initialTab={navOptions?.tab as any}
+                        initialStatementType={navOptions?.statementType}
                     />
                 );
             case 'export-engine':
@@ -65,6 +73,7 @@ export default function App() {
                         onNavigateToFinalValidation={() => setActivePage('final-validation')}
                         onNavigateToFinancialStatements={() => setActivePage('financial-statements')}
                         onNavigateToNotes={() => setActivePage('notes-schedules')}
+                        initialReportType={navOptions?.exportReportType}
                     />
                 );
             case 'final-validation':
@@ -88,6 +97,7 @@ export default function App() {
                         onNavigateToConsolidation={() => setActivePage('consolidation')}
                         onNavigateToAdjustments={() => setActivePage('adjustments')}
                         onNavigateToMapping={() => setActivePage('mapping')}
+                        initialTab={navOptions?.tab as any}
                     />
                 );
             case 'notes-schedules':
@@ -110,6 +120,7 @@ export default function App() {
                         onNavigateToRegrouping={() => setActivePage('regrouping')}
                         onNavigateToClassification={() => setActivePage('classification')}
                         onNavigateToMapping={() => setActivePage('mapping')}
+                        initialTab={navOptions?.tab as any}
                     />
                 );
             case 'consolidation':
@@ -119,6 +130,7 @@ export default function App() {
                         onNavigateToRegrouping={() => setActivePage('regrouping')}
                         onNavigateToClassification={() => setActivePage('classification')}
                         onNavigateToMapping={() => setActivePage('mapping')}
+                        initialTab={navOptions?.tab as any}
                     />
                 );
             case 'adjustments':
@@ -175,19 +187,24 @@ export default function App() {
     };
 
     return (
-        <div className="app">
-            <Header />
+        <ReportingProvider>
+            <div className="app">
+                <Header />
 
-            <div className="app-body">
-                <Sidebar
-                    activePage={activePage}
-                    onPageChange={setActivePage}
-                />
+                <div className="app-body">
+                    <Sidebar
+                        activePage={activePage}
+                        onPageChange={(page) => {
+                            setNavOptions(null);
+                            setActivePage(page);
+                        }}
+                    />
 
-                <div className="main-content">
-                    {renderPage()}
+                    <div className="main-content">
+                        {renderPage()}
+                    </div>
                 </div>
             </div>
-        </div>
+        </ReportingProvider>
     );
 }

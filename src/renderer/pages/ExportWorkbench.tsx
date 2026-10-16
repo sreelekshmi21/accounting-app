@@ -12,6 +12,7 @@ interface ExportWorkbenchProps {
   onNavigateToNotes?: () => void;
   onNavigateToFinalValidation?: () => void;
   onNavigateToReporting?: () => void;
+  initialReportType?: ExportReportType;
 }
 
 type PreviewTab = 'OVERVIEW' | 'BALANCE_SHEET' | 'INCOME_EXPENDITURE' | 'NOTES' | 'VALIDATION' | 'TESTS';
@@ -31,6 +32,7 @@ export default function ExportWorkbench({
   onNavigateToNotes,
   onNavigateToFinalValidation,
   onNavigateToReporting,
+  initialReportType,
 }: ExportWorkbenchProps) {
   // State: Selection & Scope
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
@@ -43,8 +45,14 @@ export default function ExportWorkbench({
 
   // State: Export Options
   const [format, setFormat] = useState<ExportFormat>('EXCEL');
-  const [reportType, setReportType] = useState<ExportReportType>('COMPLETE');
+  const [reportType, setReportType] = useState<ExportReportType>(initialReportType || 'COMPLETE');
   const [allowDraftExport, setAllowDraftExport] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialReportType) {
+      setReportType(initialReportType);
+    }
+  }, [initialReportType]);
 
   // State: Preview Dataset & UI
   const [activeTab, setActiveTab] = useState<PreviewTab>('OVERVIEW');

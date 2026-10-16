@@ -14,6 +14,7 @@ interface FinancialStatementsWorkbenchProps {
   onNavigateToConsolidation?: () => void;
   onNavigateToAdjustments?: () => void;
   onNavigateToMapping?: () => void;
+  initialTab?: ActiveTab;
 }
 
 type ActiveTab = 'BALANCE_SHEET' | 'INCOME_EXPENDITURE' | 'RECONCILIATION' | 'DIAGNOSTICS' | 'TESTS';
@@ -25,6 +26,7 @@ export default function FinancialStatementsWorkbench({
   onNavigateToConsolidation,
   onNavigateToAdjustments,
   onNavigateToMapping,
+  initialTab,
 }: FinancialStatementsWorkbenchProps) {
   // State: Selection & Scope
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
@@ -36,7 +38,13 @@ export default function FinancialStatementsWorkbench({
   const [selectedRunId, setSelectedRunId] = useState<string>('');
 
   // State: Financial Statements Dataset
-  const [activeTab, setActiveTab] = useState<ActiveTab>('BALANCE_SHEET');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab || 'BALANCE_SHEET');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [statementData, setStatementData] = useState<FinancialStatementsData | null>(null);

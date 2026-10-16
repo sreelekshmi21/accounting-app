@@ -44,6 +44,11 @@ export interface ReportingProviderProps {
 }
 
 export function ReportingProvider({ children }: ReportingProviderProps) {
+  const existingCtx = useContext(ReportingContext);
+  if (existingCtx) {
+    return <>{children}</>;
+  }
+
   const [financialYears, setFinancialYears] = useState<DashboardFinancialYearOption[]>([]);
   const [units, setUnits] = useState<DashboardUnitOption[]>([]);
   const [consolidationRuns, setConsolidationRuns] = useState<DashboardConsolidationRunOption[]>([]);

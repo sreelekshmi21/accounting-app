@@ -21,6 +21,7 @@ interface ConsolidationWorkbenchProps {
   onNavigateToRegrouping?: () => void;
   onNavigateToClassification?: () => void;
   onNavigateToMapping?: () => void;
+  initialTab?: 'setup' | 'eliminations' | 'trial-balance' | 'balance-sheet' | 'audit';
 }
 
 /** Format currency in Indian Rupees format. */
@@ -90,6 +91,7 @@ export default function ConsolidationWorkbench({
   onNavigateToRegrouping,
   onNavigateToClassification,
   onNavigateToMapping,
+  initialTab,
 }: ConsolidationWorkbenchProps) {
   // ── State ─────────────────────────────────────────────────────────────────
   const [data, setData] = useState<ConsolidationWorkbenchData | null>(null);
@@ -98,7 +100,13 @@ export default function ConsolidationWorkbench({
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
   // Main Tabs
-  const [activeTab, setActiveTab] = useState<'setup' | 'eliminations' | 'trial-balance' | 'balance-sheet' | 'audit'>('setup');
+  const [activeTab, setActiveTab] = useState<'setup' | 'eliminations' | 'trial-balance' | 'balance-sheet' | 'audit'>(initialTab || 'setup');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Active Consolidation Run
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);

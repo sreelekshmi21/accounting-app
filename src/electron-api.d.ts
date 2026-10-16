@@ -1135,6 +1135,15 @@ export interface ElectronAPI {
     passedTests: number;
     results: Array<{ name: string; passed: boolean; message: string }>;
   }>;
+
+  // ── Phase 15.10: Report Catalogue / Reporting Centre IPC ────────────────────
+  /** Runs Phase 15.10 Report Catalogue automated verification tests. */
+  runReportCatalogueTests: () => Promise<{
+    allPassed: boolean;
+    totalTests: number;
+    passedTests: number;
+    results: Array<{ name: string; passed: boolean; message: string }>;
+  }>;
 }
 
 // ── Phase 7: Regrouping Engine Types ──────────────────────────────────────────

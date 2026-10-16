@@ -133,6 +133,7 @@ import { runReportingHierarchyEngineTests } from './test-fsli-reporting-engine';
 import { runFinancialStatementEngineTests } from './test-financial-statement-engine';
 import { runFinalValidationEngineTests } from './test-final-validation-engine';
 import { runExportEngineTests } from './test-export-engine';
+import { runReportCatalogueTests } from './test-report-catalogue';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -952,6 +953,12 @@ ipcMain.handle('dashboard:getFinancialDrilldown', async (_event, request: any) =
 /** Runs Phase 15.9 Drilldown Reporting Module automated verification tests. */
 ipcMain.handle('dashboard:runDrilldownTests', async () => {
   return runDrilldownTestsFromDb();
+});
+
+// ── Phase 15.10: Report Catalogue / Reporting Centre IPC ────────────────────
+/** Runs Phase 15.10 Report Catalogue automated verification tests. */
+ipcMain.handle('dashboard:runReportCatalogueTests', async () => {
+  return runReportCatalogueTests();
 });
 
 

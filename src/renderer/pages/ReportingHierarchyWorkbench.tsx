@@ -16,6 +16,7 @@ interface ReportingHierarchyWorkbenchProps {
   onNavigateToRegrouping?: () => void;
   onNavigateToClassification?: () => void;
   onNavigateToMapping?: () => void;
+  initialTab?: TabType;
 }
 
 type TabType =
@@ -37,6 +38,7 @@ export default function ReportingHierarchyWorkbench({
   onNavigateToRegrouping,
   onNavigateToClassification,
   onNavigateToMapping,
+  initialTab,
 }: ReportingHierarchyWorkbenchProps) {
   // State: Selection & Scope
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
@@ -53,7 +55,13 @@ export default function ReportingHierarchyWorkbench({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [reportData, setReportData] = useState<ReportingHierarchyEngineResult | null>(null);
-  const [activeTab, setActiveTab] = useState<TabType>('summary');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab || 'summary');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState<string>('');

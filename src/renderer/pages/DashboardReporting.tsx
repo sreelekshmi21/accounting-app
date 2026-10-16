@@ -28,6 +28,9 @@ interface DashboardReportingProps {
   onNavigateToConsolidation?: () => void;
   onNavigateToExport?: () => void;
   onNavigateToNotes?: () => void;
+  onNavigateToReportingCentre?: () => void;
+  initialTab?: ReportingModuleTab;
+  initialStatementType?: 'BALANCE_SHEET' | 'INCOME_EXPENDITURE';
 }
 
 const PHASE_15_ROADMAP: ModulePlaceholderCardProps[] = [
@@ -96,12 +99,12 @@ const PHASE_15_ROADMAP: ModulePlaceholderCardProps[] = [
   },
   {
     phase: '15.10',
-    title: 'Custom Financial Reports & Exports',
+    title: 'Reporting Centre & Report Catalogue',
     icon: '📋',
-    description: 'Configurable management reports, schedule packs, and seamless Phase 14 Excel/PDF publishing.',
-    keyFeatures: ['Management reporting pack', 'Schedule 4-33 standalone books', 'One-click Phase 14 PDF & Excel exports', 'Batch report generation'],
-    status: 'Planned',
-    targetRelease: 'Coming in Phase 15.10',
+    description: 'Central entry point for financial and management reports with unified search, category & capability filters, and seamless navigation.',
+    keyFeatures: ['Unified report catalogue (18 reports)', 'Category and capability filtering', 'Multi-format Phase 14 export linkage', 'Seamless context preservation'],
+    status: 'Implemented',
+    targetRelease: 'Phase 15.10 (Active)',
   },
 ];
 
@@ -111,6 +114,9 @@ function DashboardReportingContent({
   onNavigateToConsolidation,
   onNavigateToExport,
   onNavigateToNotes,
+  onNavigateToReportingCentre,
+  initialTab,
+  initialStatementType,
 }: DashboardReportingProps) {
   const {
     financialYearId,
@@ -129,8 +135,17 @@ function DashboardReportingContent({
     refresh,
   } = useReportingContext();
 
-  const [activeTab, setActiveTab] = useState<ReportingModuleTab>('dashboard');
-  const [statementType, setStatementType] = useState<'BALANCE_SHEET' | 'INCOME_EXPENDITURE'>('BALANCE_SHEET');
+  const [activeTab, setActiveTab] = useState<ReportingModuleTab>(initialTab || 'dashboard');
+  const [statementType, setStatementType] = useState<'BALANCE_SHEET' | 'INCOME_EXPENDITURE'>(initialStatementType || 'BALANCE_SHEET');
+
+  React.useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+    if (initialStatementType) {
+      setStatementType(initialStatementType);
+    }
+  }, [initialTab, initialStatementType]);
   const [runningTests, setRunningTests] = useState<'foundation' | 'executive' | 'drilldown' | null>(null);
   const [testResults, setTestResults] = useState<{
     suite: '15.1' | '15.2' | '15.9';
@@ -447,6 +462,15 @@ function DashboardReportingContent({
                   validation={execSummary?.validation}
                   onNavigateToValidation={onNavigateToValidation}
                 />
+                {onNavigateToReportingCentre && (
+                  <button
+                    onClick={onNavigateToReportingCentre}
+                    className="px-3 py-1.5 bg-teal-800/80 hover:bg-teal-700 text-teal-100 text-xs font-bold rounded-lg border border-teal-600/70 transition-all flex items-center gap-1.5 shadow-sm"
+                  >
+                    <span>📚</span>
+                    <span>Reporting Centre →</span>
+                  </button>
+                )}
                 {onNavigateToExport && (
                   <button
                     onClick={onNavigateToExport}

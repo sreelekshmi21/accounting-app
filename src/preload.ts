@@ -616,6 +616,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Runs Phase 15.9 Drilldown Reporting Module automated verification tests. */
   runDrilldownTests: () =>
     ipcRenderer.invoke('dashboard:runDrilldownTests'),
+
+  // ── Phase 15.10: Report Catalogue / Reporting Centre IPC ────────────────────
+  /** Runs Phase 15.10 Report Catalogue automated verification tests. */
+  runReportCatalogueTests: () =>
+    ipcRenderer.invoke('dashboard:runReportCatalogueTests'),
 });
 
 

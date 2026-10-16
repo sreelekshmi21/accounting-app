@@ -7,6 +7,7 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { label: string; page: AppPage }[] = [
+    { label: 'Reporting Centre', page: 'reporting-centre' },
     { label: 'Dashboard & Reporting', page: 'dashboard-reporting' },
     { label: 'TB Import & Overview', page: 'dashboard' },
     { label: 'Trial Balance', page: 'trial-balance' },
