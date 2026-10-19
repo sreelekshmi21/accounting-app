@@ -236,28 +236,54 @@ function findPythonExecutable(): Promise<string> {
   });
 }
 
+interface ImporterCommand {
+  command: string;
+  args: string[];
+}
+
 /**
- * Resolve the path to the Python import script.
- * In development, it's relative to the project root.
- * In production (packaged), it's bundled alongside the app.
+ * Resolves the command and arguments to execute the Tally trial balance importer.
+ *
+ * Precedence:
+ * 1. Packaged Windows App: Uses tally_import.exe from process.resourcesPath.
+ *    If missing in packaged mode on Windows, halts with a clear error rather
+ *    than attempting to run unpackaged development script paths.
+ * 2. Development standalone: Checks python/dist/tally_import.exe in project root.
+ * 3. Development Python script: Falls back to python/tally_import.py using system Python.
  */
-function getPythonScriptPath(): string {
-  // In development: project_root/python/tally_import.py
-  // app.getAppPath() returns the project root in dev, or the asar path in prod
-  const appPath = app.getAppPath();
-  const scriptPath = path.join(appPath, 'python', 'tally_import.py');
+async function resolveImporterCommand(filePath: string): Promise<ImporterCommand> {
+  // 1. Packaged application (resourcesPath/tally_import.exe)
+  if (app.isPackaged) {
+    const packagedExePath = path.join(process.resourcesPath, 'tally_import.exe');
+    if (fs.existsSync(packagedExePath)) {
+      return { command: packagedExePath, args: [filePath] };
+    }
 
-  if (fs.existsSync(scriptPath)) {
-    return scriptPath;
+    if (process.platform === 'win32') {
+      throw new Error(
+        `Standalone importer executable was not found at expected path: ${packagedExePath}. Please reinstall or rebuild the application package.`
+      );
+    }
   }
 
-  // Fallback: try relative to __dirname (for packaged apps)
-  const altPath = path.join(__dirname, '..', '..', 'python', 'tally_import.py');
-  if (fs.existsSync(altPath)) {
-    return altPath;
+  // 2. Development standalone executable (python/dist/tally_import.exe)
+  const devExePath = path.join(app.getAppPath(), 'python', 'dist', 'tally_import.exe');
+  if (fs.existsSync(devExePath)) {
+    return { command: devExePath, args: [filePath] };
   }
 
-  return scriptPath; // Return the expected path; will error at runtime if missing
+  // 3. Fallback to development script via system Python
+  const devScriptPath = path.join(app.getAppPath(), 'python', 'tally_import.py');
+  if (fs.existsSync(devScriptPath)) {
+    const pythonExe = await findPythonExecutable();
+    return { command: pythonExe, args: [devScriptPath, filePath] };
+  }
+
+  throw new Error(
+    app.isPackaged
+      ? 'The trial balance importer executable is missing from the application resources.'
+      : `Trial balance importer script not found at ${devScriptPath}`
+  );
 }
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
@@ -307,23 +333,30 @@ ipcMain.handle(
   'trialBalance:import',
   async (_event: Electron.IpcMainInvokeEvent, filePath: string) => {
     try {
-      // Find Python
-      const pythonExe = await findPythonExecutable();
-      const scriptPath = getPythonScriptPath();
+      if (!filePath || typeof filePath !== 'string') {
+        throw new Error('A valid file path must be provided.');
+      }
+      if (!fs.existsSync(filePath)) {
+        throw new Error(`Specified trial balance file does not exist: ${filePath}`);
+      }
 
-      // Spawn Python process
+      // Resolve appropriate importer command (standalone executable or dev fallback)
+      const { command, args } = await resolveImporterCommand(filePath);
+
+      // Spawn process (handles paths with spaces safely via argument array)
       const result = await new Promise<string>((resolve, reject) => {
-        const child = execFile(
-          pythonExe,
-          [scriptPath, filePath],
+        execFile(
+          command,
+          args,
           {
             maxBuffer: 50 * 1024 * 1024, // 50 MB for large trial balances
             timeout: 120_000, // 2 minute timeout
+            windowsHide: true,
           },
           (error, stdout, stderr) => {
             if (error) {
               const message =
-                stderr?.trim() || error.message || 'Python process failed';
+                stderr?.trim() || error.message || 'Import engine process failed';
               reject(new Error(message));
               return;
             }
