@@ -148,6 +148,6 @@ export function runTests(): void {
 }
 
 // Run if executed directly
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-dashboard-foundation')) {
   runTests();
 }

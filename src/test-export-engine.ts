@@ -637,7 +637,7 @@ export function runExportEngineTests(): {
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-export-engine')) {
   const res = runExportEngineTests();
   console.log('\n========================================');
   console.log(' Phase 14: Export Engine Test Suite');

@@ -517,7 +517,7 @@ export function runFinancialStatementEngineTests(): {
 }
 
 // Execute directly if run via CLI
-if (require.main === module || (typeof process !== 'undefined' && process.argv[1]?.includes('test-financial-statement-engine'))) {
+if (require.main === module && process.argv[1]?.includes('test-financial-statement-engine')) {
   const testRun = runFinancialStatementEngineTests();
   if (!testRun.allPassed) {
     process.exit(1);

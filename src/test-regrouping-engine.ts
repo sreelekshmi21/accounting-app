@@ -839,7 +839,7 @@ export function runRegroupingEngineTests(): boolean {
   return failed === 0;
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-regrouping-engine')) {
   const success = runRegroupingEngineTests();
   process.exit(success ? 0 : 1);
 }

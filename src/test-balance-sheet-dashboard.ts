@@ -269,7 +269,7 @@ export function runBalanceSheetDashboardTests(database?: Database.Database): {
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-balance-sheet-dashboard')) {
   console.log('====================================================');
   console.log(' Phase 15.4: Balance Sheet Dashboard Tests');
   console.log('====================================================');

@@ -882,7 +882,7 @@ export function runFinalValidationEngineTests(): {
 }
 
 // Execute directly if run via CLI
-if (require.main === module || (typeof process !== 'undefined' && process.argv[1]?.includes('test-final-validation-engine'))) {
+if (require.main === module && process.argv[1]?.includes('test-final-validation-engine')) {
   const testRun = runFinalValidationEngineTests();
   if (!testRun.allPassed) {
     process.exit(1);

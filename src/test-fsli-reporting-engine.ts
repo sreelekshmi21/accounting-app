@@ -885,7 +885,7 @@ export function runReportingHierarchyEngineTests(): {
 }
 
 // Direct CLI test runner
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-fsli-reporting-engine')) {
   console.log('Running Phase 10 FSLI & Reporting Hierarchy Test Suite...');
   const res = runReportingHierarchyEngineTests();
   console.log(`\nResults: ${res.passedTests} / ${res.totalTests} passed.`);

@@ -326,9 +326,8 @@ export function runReportCatalogueTests(): {
 }
 
 if (
-  require.main === module ||
-  (typeof process !== 'undefined' &&
-    (process.argv[1]?.includes('test-report-catalogue') || process.argv[1]?.includes('test15_10')))
+  require.main === module &&
+  (process.argv[1]?.includes('test-report-catalogue') || process.argv[1]?.includes('test15_10'))
 ) {
   console.log('====================================================');
   console.log(' Phase 15.10: Report Catalogue Automated Tests');

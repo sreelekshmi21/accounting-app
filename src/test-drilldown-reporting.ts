@@ -107,8 +107,8 @@ export function runDrilldownReportingTests(database?: Database.Database): {
 }
 
 if (
-  require.main === module ||
-  (typeof process !== 'undefined' && (process.argv[1]?.includes('test-drilldown') || process.argv[1]?.includes('test15_9')))
+  require.main === module &&
+  (process.argv[1]?.includes('test-drilldown') || process.argv[1]?.includes('test15_9'))
 ) {
   console.log('====================================================');
   console.log(' Phase 15.9: Drilldown Reporting Module Tests');

@@ -270,7 +270,7 @@ export function runIncomeExpenditureTests(database?: Database.Database): {
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[1]?.includes('test-income-expenditure-dashboard')) {
   console.log('====================================================');
   console.log(' Phase 15.3: Income & Expenditure Dashboard Tests');
   console.log('====================================================');
