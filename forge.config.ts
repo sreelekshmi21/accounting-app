@@ -7,6 +7,20 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
+import path from 'node:path';
+import fs from 'node:fs';
+
+const importerExePath = path.resolve(__dirname, 'python/dist/tally_import.exe');
+
+// Verify that the standalone importer exists before packaging on Windows
+if (process.platform === 'win32') {
+  if (!fs.existsSync(importerExePath)) {
+    throw new Error(
+      `[forge.config] Standalone importer executable not found at: ${importerExePath}. Please compile it first with python/build_windows.ps1.`
+    );
+  }
+}
+
 const config: ForgeConfig = {
   packagerConfig: {
     asar: {
@@ -14,6 +28,15 @@ const config: ForgeConfig = {
       // loaded from outside the asar archive at runtime.
       unpack: '**/*.node',
     },
+    ignore: (file: string) => {
+      if (!file) return false;
+      if (file.startsWith('/.vite')) return false;
+      if (file === '/package.json') return false;
+      if (file === '/node_modules') return false;
+      if (file.startsWith('/node_modules/better-sqlite3')) return false;
+      return true;
+    },
+    extraResource: fs.existsSync(importerExePath) ? [importerExePath] : [],
   },
   rebuildConfig: {
     onlyModules: [],
