@@ -163,8 +163,13 @@ const createWindow = () => {
     );
   }
 
-  // Open the DevTools.
-  mainWindow.webContents.openDevTools();
+  // DevTools are NOT opened automatically. They remain available on demand via
+  // the default menu (View > Toggle Developer Tools) or Ctrl+Shift+I.
+  // To auto-open them during development, start with ELECTRON_OPEN_DEVTOOLS=1
+  // (ignored in packaged builds).
+  if (!app.isPackaged && process.env.ELECTRON_OPEN_DEVTOOLS === '1') {
+    mainWindow.webContents.openDevTools();
+  }
 };
 
 // This method will be called when Electron has finished
