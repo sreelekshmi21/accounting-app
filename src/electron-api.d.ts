@@ -199,13 +199,15 @@ export interface FSLIRecord {
 /** Input for creating an FSLI. */
 export interface CreateFSLIInput {
   fsliName: string;
-  fsliCode: string;
+  fsliCode?: string;
   category: string;
   subCategory?: string;
   displayOrder?: number;
   active?: boolean;
   /** If set, creates this FSLI as a child of the specified parent FSLI. */
   parentFSLIId?: string;
+  /** Optional reporting node ID to assign upon creation */
+  reportingNodeId?: string;
 }
 
 /** Input for updating a user-created FSLI. */
@@ -856,6 +858,18 @@ export interface ElectronAPI {
     passedTests: number;
     results: Array<{ name: string; passed: boolean; message: string }>;
   }>;
+
+  /** Lists all FSLIs with their reporting-node mapping status (explicit, inherited, unmapped, invalid). */
+  listFSLINodeMappings: () => Promise<FSLINodeMappingRow[]>;
+
+  /** Assigns or updates an FSLI-to-reporting-node mapping. */
+  saveFSLINodeMapping: (input: SaveFSLINodeMappingInput) => Promise<{ success: boolean; mappingId: string }>;
+
+  /** Deletes an explicit FSLI-to-reporting-node mapping (reverts to unmapped or inherited). */
+  deleteFSLINodeMapping: (fsliId: string, mappingCondition?: string | null) => Promise<boolean>;
+
+  /** Lists all available reporting node targets for mapping assignment. */
+  listReportingNodeOptions: () => Promise<ReportingNodeOption[]>;
 
   // ── Phase 11: Notes & Schedules Engine IPC ─────────────────
 
@@ -2068,6 +2082,11 @@ export interface FSLISummaryRow {
   pyNet: number;
   ledgerCount: number;
   status: 'Mapped' | 'Unmapped';
+  reportingNodeId?: string | null;
+  reportingNodeCode?: string | null;
+  reportingNodeName?: string | null;
+  mappingType?: 'EXPLICIT' | 'INHERITED' | 'UNMAPPED' | 'INVALID';
+  isInherited?: boolean;
 }
 
 export interface NodeLedgerContribution {
@@ -2239,6 +2258,56 @@ export interface ReportingHierarchyEngineResult {
   balanceSheetDifference: number;
   generatedAt: string;
 }
+
+// ── FSLI-to-Reporting-Node Mapping Types ────────────────────────────────────
+
+export interface FSLINodeMappingRow {
+  fsliId: string;
+  fsliCode: string;
+  fsliName: string;
+  category: string;
+  subCategory: string | null;
+  displayOrder: number;
+  parentFsliId: string | null;
+  parentFsliCode: string | null;
+  parentFsliName: string | null;
+  source: 'SYSTEM' | 'USER';
+  active: boolean;
+  reportingNodeId: string | null;
+  reportingNodeCode: string | null;
+  reportingNodeName: string | null;
+  scheduleCode: string | null;
+  scheduleName: string | null;
+  scheduleNumber: number | null;
+  statementCode: 'BS' | 'IE' | null;
+  mappingCondition: 'DEBIT' | 'CREDIT' | null;
+  mappingStatus: 'MAPPED' | 'UNMAPPED' | 'INHERITED' | 'INVALID';
+  isInherited: boolean;
+  inheritedFromFsliName?: string | null;
+  inheritedFromFsliCode?: string | null;
+  compatibilityStatus: 'COMPATIBLE' | 'INCOMPATIBLE' | 'UNKNOWN';
+  compatibilityMessage?: string;
+  ledgerCount?: number;
+}
+
+export interface SaveFSLINodeMappingInput {
+  fsliId: string;
+  reportingNodeId: string;
+  mappingCondition?: 'DEBIT' | 'CREDIT' | null;
+}
+
+export interface ReportingNodeOption {
+  id: string;
+  nodeCode: string;
+  nodeName: string;
+  scheduleCode: string;
+  scheduleName: string;
+  scheduleNumber: number;
+  statementCode: 'BS' | 'IE';
+  balanceNature: string;
+  category: string;
+}
+
 
 // ── Phase 11: Notes & Schedules Types ────────────────────────────────────────
 

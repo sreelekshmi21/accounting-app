@@ -10,6 +10,7 @@ import RegroupingWorkbench from './pages/RegroupingWorkbench';
 import AdjustmentsWorkbench from './pages/AdjustmentsWorkbench';
 import ConsolidationWorkbench from './pages/ConsolidationWorkbench';
 import ReportingHierarchyWorkbench from './pages/ReportingHierarchyWorkbench';
+import FsliNodeMappingWorkbench from './pages/FsliNodeMappingWorkbench';
 import NotesSchedulesWorkbench from './pages/NotesSchedulesWorkbench';
 import FinancialStatementsWorkbench from './pages/FinancialStatementsWorkbench';
 import FinalValidationWorkbench from './pages/FinalValidationWorkbench';
@@ -83,6 +84,7 @@ export default function App() {
                         onNavigateToFinancialStatements={() => setActivePage('financial-statements')}
                         onNavigateToNotes={() => setActivePage('notes-schedules')}
                         onNavigateToReporting={() => setActivePage('reporting-hierarchy')}
+                        onNavigateToFsliNodeMapping={() => setActivePage('fsli-node-mapping')}
                         onNavigateToConsolidation={() => setActivePage('consolidation')}
                         onNavigateToAdjustments={() => setActivePage('adjustments')}
                         onNavigateToMapping={() => setActivePage('mapping')}
@@ -115,12 +117,21 @@ export default function App() {
                 return (
                     <ReportingHierarchyWorkbench
                         onNavigateToNotesSchedules={() => setActivePage('notes-schedules')}
+                        onNavigateToFsliNodeMapping={() => setActivePage('fsli-node-mapping')}
                         onNavigateToConsolidation={() => setActivePage('consolidation')}
                         onNavigateToAdjustments={() => setActivePage('adjustments')}
                         onNavigateToRegrouping={() => setActivePage('regrouping')}
                         onNavigateToClassification={() => setActivePage('classification')}
                         onNavigateToMapping={() => setActivePage('mapping')}
                         initialTab={navOptions?.tab as any}
+                    />
+                );
+            case 'fsli-node-mapping':
+                return (
+                    <FsliNodeMappingWorkbench
+                        onNavigateToReporting={() => setActivePage('reporting-hierarchy')}
+                        onNavigateToNotesSchedules={() => setActivePage('notes-schedules')}
+                        onNavigateToMapping={() => setActivePage('mapping')}
                     />
                 );
             case 'consolidation':

@@ -13,6 +13,7 @@ interface FinalValidationWorkbenchProps {
   onNavigateToFinancialStatements?: () => void;
   onNavigateToNotes?: () => void;
   onNavigateToReporting?: () => void;
+  onNavigateToFsliNodeMapping?: () => void;
   onNavigateToConsolidation?: () => void;
   onNavigateToAdjustments?: () => void;
   onNavigateToMapping?: () => void;
@@ -25,6 +26,7 @@ export default function FinalValidationWorkbench({
   onNavigateToFinancialStatements,
   onNavigateToNotes,
   onNavigateToReporting,
+  onNavigateToFsliNodeMapping,
   onNavigateToConsolidation,
   onNavigateToAdjustments,
   onNavigateToMapping,
@@ -689,7 +691,16 @@ export default function FinalValidationWorkbench({
                               </div>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              {res.lineage?.statementLineId || res.lineage?.ledgerId ? (
+                              {onNavigateToFsliNodeMapping && (res.validation_id === 'REPORTING_NODE_UNMAPPED' || res.validation_id === 'REPORTING_NODE_INHERITED' || res.validation_id === 'REPORTING_NODE_INCOMPATIBLE') ? (
+                                <button
+                                  className="fs-btn fs-btn-sm"
+                                  onClick={onNavigateToFsliNodeMapping}
+                                  title="Open FSLI-to-Node Mapping Workbench to resolve"
+                                  style={{ padding: '4px 8px', fontSize: '11px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                                >
+                                  Map Node →
+                                </button>
+                              ) : res.lineage?.statementLineId || res.lineage?.ledgerId ? (
                                 <button
                                   className="fs-btn fs-btn-sm fs-btn-outline"
                                   onClick={() => handleOpenDrillDown(res)}

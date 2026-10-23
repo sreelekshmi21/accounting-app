@@ -35,6 +35,9 @@ import type {
   MappingRuleInput,
   CreateFSLIInput,
   UpdateFSLIInput,
+  FSLINodeMappingRow,
+  SaveFSLINodeMappingInput,
+  ReportingNodeOption,
   // Phase 6
   ClassificationData,
   ClassificationUpdateItem,
@@ -1742,8 +1745,8 @@ export function runSmokeTest() {
  * Duplicate child names under the same parent are rejected.
  * No Ledger is created when creating an FSLI.
  */
-export function createFSLI(data: CreateFSLIInput): FSLIRecord {
-  const database = getDatabase();
+export function createFSLI(data: CreateFSLIInput, dbInstance?: Database.Database): FSLIRecord {
+  const database = dbInstance || getDatabase();
 
   const name = (data.fsliName || '').trim();
   const active = data.active !== false;
@@ -1848,20 +1851,33 @@ export function createFSLI(data: CreateFSLIInput): FSLIRecord {
   const id = `fsli-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
 
-  database.prepare(`
-    INSERT INTO FSLI (id, fsli_name, fsli_code, category, sub_category, display_order, source, active, created_at, parent_fsli_id)
-    VALUES (?, ?, ?, ?, ?, ?, 'USER', ?, ?, ?)
-  `).run(
-    id,
-    name,
-    code,
-    category,
-    subCategory,
-    displayOrder,
-    active ? 1 : 0,
-    now,
-    parentFSLIId
-  );
+  database.transaction(() => {
+    database.prepare(`
+      INSERT INTO FSLI (id, fsli_name, fsli_code, category, sub_category, display_order, source, active, created_at, parent_fsli_id)
+      VALUES (?, ?, ?, ?, ?, ?, 'USER', ?, ?, ?)
+    `).run(
+      id,
+      name,
+      code,
+      category,
+      subCategory,
+      displayOrder,
+      active ? 1 : 0,
+      now,
+      parentFSLIId
+    );
+
+    if (data.reportingNodeId) {
+      const nodeRow = database.prepare('SELECT id FROM ReportingNode WHERE id = ? OR node_code = ?').get(data.reportingNodeId, data.reportingNodeId) as { id: string } | undefined;
+      if (nodeRow) {
+        const mappingId = `fnm-${id}-${nodeRow.id}-default`;
+        database.prepare(`
+          INSERT OR REPLACE INTO FSLIToReportingNode (id, fsli_id, reporting_node_id, mapping_condition, is_default, created_at)
+          VALUES (?, ?, ?, NULL, 1, ?)
+        `).run(mappingId, id, nodeRow.id, now);
+      }
+    }
+  })();
 
   return {
     id,
@@ -3876,6 +3892,352 @@ export function saveLedgerReportingOverrideInDb(
   `).run(`lro-${crypto.randomUUID()}`, ledgerId, financialYearId, reportingNodeId, reason || null, now, now);
   return true;
 }
+
+// ── FSLI-to-Reporting-Node Mapping Services ──────────────────────────────────
+
+export function getReportingNodeOptions(database?: Database.Database): ReportingNodeOption[] {
+  const db = database || getDatabase();
+  ensureReportingHierarchyTables(db);
+  const rows = db.prepare(`
+    SELECT
+      rn.id,
+      rn.node_code as nodeCode,
+      rn.node_name as nodeName,
+      rn.balance_nature as balanceNature,
+      rs.schedule_code as scheduleCode,
+      rs.schedule_name as scheduleName,
+      rs.schedule_number as scheduleNumber,
+      rs.schedule_type as scheduleType,
+      rstmt.statement_code as statementCode
+    FROM ReportingNode rn
+    JOIN ReportingSchedule rs ON rn.schedule_id = rs.id
+    JOIN ReportingStatement rstmt ON rs.statement_id = rstmt.id
+    WHERE rn.active = 1
+    ORDER BY rs.display_order ASC, rn.display_order ASC
+  `).all() as any[];
+
+  return rows.map((r) => {
+    let cat = 'Expense';
+    if (r.statementCode === 'BS') {
+      if (r.scheduleType === 'ASSET') cat = 'Asset';
+      else if (r.scheduleType === 'CAPITAL_RESERVE') cat = 'Equity';
+      else cat = 'Liability';
+    } else {
+      if (r.scheduleType === 'INCOME') cat = 'Income';
+      else cat = 'Expense';
+    }
+    return {
+      id: r.id,
+      nodeCode: r.nodeCode,
+      nodeName: r.nodeName,
+      scheduleCode: r.scheduleCode,
+      scheduleName: r.scheduleName,
+      scheduleNumber: r.scheduleNumber,
+      statementCode: r.statementCode,
+      balanceNature: r.balanceNature,
+      category: cat,
+    };
+  });
+}
+
+export function getFsliNodeMappings(database?: Database.Database): FSLINodeMappingRow[] {
+  const db = database || getDatabase();
+  ensureReportingHierarchyTables(db);
+
+  // 1. Fetch all FSLIs
+  const fslis = db.prepare(`
+    SELECT
+      f.id,
+      f.fsli_code,
+      f.fsli_name,
+      f.category,
+      f.sub_category,
+      f.display_order,
+      f.source,
+      f.active,
+      f.parent_fsli_id,
+      p.fsli_code as parent_code,
+      p.fsli_name as parent_name
+    FROM FSLI f
+    LEFT JOIN FSLI p ON f.parent_fsli_id = p.id
+    ORDER BY f.category ASC, f.display_order ASC, f.fsli_name ASC
+  `).all() as any[];
+
+  // 2. Fetch all mappings from FSLIToReportingNode
+  const mappings = db.prepare(`
+    SELECT
+      fnm.fsli_id,
+      fnm.reporting_node_id,
+      fnm.mapping_condition,
+      fnm.is_default,
+      rn.node_code,
+      rn.node_name,
+      rs.schedule_code,
+      rs.schedule_name,
+      rs.schedule_number,
+      rs.schedule_type,
+      rstmt.statement_code
+    FROM FSLIToReportingNode fnm
+    JOIN ReportingNode rn ON fnm.reporting_node_id = rn.id
+    JOIN ReportingSchedule rs ON rn.schedule_id = rs.id
+    JOIN ReportingStatement rstmt ON rs.statement_id = rstmt.id
+  `).all() as any[];
+
+  const mappingMap = new Map<string, any[]>();
+  for (const m of mappings) {
+    let list = mappingMap.get(m.fsli_id);
+    if (!list) {
+      list = [];
+      mappingMap.set(m.fsli_id, list);
+    }
+    list.push(m);
+  }
+
+  const fsliById = new Map<string, any>();
+  for (const f of fslis) {
+    fsliById.set(f.id, f);
+  }
+
+  const ledgerCountMap = new Map<string, number>();
+  try {
+    const lCounts = db.prepare(`
+      SELECT mapped_fsli_id as fid, COUNT(*) as cnt
+      FROM LedgerMapping
+      WHERE status IN ('Mapped', 'Approved') AND mapped_fsli_id IS NOT NULL
+      GROUP BY mapped_fsli_id
+    `).all() as Array<{ fid: string; cnt: number }>;
+    for (const lc of lCounts) {
+      ledgerCountMap.set(lc.fid, lc.cnt);
+    }
+  } catch {
+    // non-fatal
+  }
+
+  function checkCompatibility(fsliCategory: string, scheduleType: string, scheduleCode: string, nodeCode: string): { status: 'COMPATIBLE' | 'INCOMPATIBLE'; message?: string } {
+    const cat = (fsliCategory || '').trim();
+    if (cat === 'Expense') {
+      if (scheduleType === 'EXPENSE' || (scheduleCode === 'SCH_11' && nodeCode === 'N_11_TOT')) {
+        return { status: 'COMPATIBLE' };
+      }
+      return { status: 'INCOMPATIBLE', message: `Expense FSLI assigned to ${scheduleType} schedule (${scheduleCode}). Expected Expense schedule.` };
+    }
+    if (cat === 'Income') {
+      if (scheduleType === 'INCOME') return { status: 'COMPATIBLE' };
+      return { status: 'INCOMPATIBLE', message: `Income FSLI assigned to ${scheduleType} schedule (${scheduleCode}). Expected Income schedule.` };
+    }
+    if (cat === 'Asset') {
+      if (scheduleType === 'ASSET' || nodeCode === 'N_09_OTH') return { status: 'COMPATIBLE' };
+      return { status: 'INCOMPATIBLE', message: `Asset FSLI assigned to ${scheduleType} schedule (${scheduleCode}). Expected Asset schedule.` };
+    }
+    if (cat === 'Liability') {
+      if (scheduleType === 'LIABILITY' || nodeCode === 'N_19_OTH') return { status: 'COMPATIBLE' };
+      return { status: 'INCOMPATIBLE', message: `Liability FSLI assigned to ${scheduleType} schedule (${scheduleCode}). Expected Liability schedule.` };
+    }
+    if (cat === 'Equity') {
+      if (scheduleType === 'CAPITAL_RESERVE') return { status: 'COMPATIBLE' };
+      return { status: 'INCOMPATIBLE', message: `Equity FSLI assigned to ${scheduleType} schedule (${scheduleCode}). Expected Capital & Reserve schedule.` };
+    }
+    return { status: 'COMPATIBLE' };
+  }
+
+  const results: FSLINodeMappingRow[] = [];
+
+  for (const f of fslis) {
+    const directList = mappingMap.get(f.id);
+    const direct = directList ? (directList.find((d) => !d.mapping_condition) || directList[0]) : null;
+
+    if (direct) {
+      const compat = checkCompatibility(f.category, direct.schedule_type, direct.schedule_code, direct.node_code);
+      results.push({
+        fsliId: f.id,
+        fsliCode: f.fsli_code || f.id,
+        fsliName: f.fsli_name,
+        category: f.category,
+        subCategory: f.sub_category,
+        displayOrder: f.display_order,
+        parentFsliId: f.parent_fsli_id,
+        parentFsliCode: f.parent_code || null,
+        parentFsliName: f.parent_name || null,
+        source: f.source || 'SYSTEM',
+        active: Boolean(f.active),
+        reportingNodeId: direct.reporting_node_id,
+        reportingNodeCode: direct.node_code,
+        reportingNodeName: direct.node_name,
+        scheduleCode: direct.schedule_code,
+        scheduleName: direct.schedule_name,
+        scheduleNumber: direct.schedule_number,
+        statementCode: direct.statement_code,
+        mappingCondition: direct.mapping_condition || null,
+        mappingStatus: compat.status === 'INCOMPATIBLE' ? 'INVALID' : 'MAPPED',
+        isInherited: false,
+        inheritedFromFsliName: null,
+        inheritedFromFsliCode: null,
+        compatibilityStatus: compat.status,
+        compatibilityMessage: compat.message,
+        ledgerCount: ledgerCountMap.get(f.id) || 0,
+      });
+    } else {
+      let inheritedTarget: any = null;
+      let ancestor = f;
+      const visited = new Set<string>();
+
+      while (ancestor.parent_fsli_id && !visited.has(ancestor.parent_fsli_id)) {
+        visited.add(ancestor.parent_fsli_id);
+        const parent = fsliById.get(ancestor.parent_fsli_id);
+        if (!parent) break;
+        const pList = mappingMap.get(parent.id);
+        if (pList && pList.length > 0) {
+          inheritedTarget = {
+            mapping: pList.find((d: any) => !d.mapping_condition) || pList[0],
+            parent,
+          };
+          break;
+        }
+        ancestor = parent;
+      }
+
+      if (inheritedTarget) {
+        const pMapping = inheritedTarget.mapping;
+        const pF = inheritedTarget.parent;
+        const compat = checkCompatibility(f.category, pMapping.schedule_type, pMapping.schedule_code, pMapping.node_code);
+        results.push({
+          fsliId: f.id,
+          fsliCode: f.fsli_code || f.id,
+          fsliName: f.fsli_name,
+          category: f.category,
+          subCategory: f.sub_category,
+          displayOrder: f.display_order,
+          parentFsliId: f.parent_fsli_id,
+          parentFsliCode: f.parent_code || null,
+          parentFsliName: f.parent_name || null,
+          source: f.source || 'SYSTEM',
+          active: Boolean(f.active),
+          reportingNodeId: pMapping.reporting_node_id,
+          reportingNodeCode: pMapping.node_code,
+          reportingNodeName: pMapping.node_name,
+          scheduleCode: pMapping.schedule_code,
+          scheduleName: pMapping.schedule_name,
+          scheduleNumber: pMapping.schedule_number,
+          statementCode: pMapping.statement_code,
+          mappingCondition: pMapping.mapping_condition || null,
+          mappingStatus: compat.status === 'INCOMPATIBLE' ? 'INVALID' : 'INHERITED',
+          isInherited: true,
+          inheritedFromFsliName: pF.fsli_name,
+          inheritedFromFsliCode: pF.fsli_code,
+          compatibilityStatus: compat.status,
+          compatibilityMessage: compat.message,
+          ledgerCount: ledgerCountMap.get(f.id) || 0,
+        });
+      } else {
+        results.push({
+          fsliId: f.id,
+          fsliCode: f.fsli_code || f.id,
+          fsliName: f.fsli_name,
+          category: f.category,
+          subCategory: f.sub_category,
+          displayOrder: f.display_order,
+          parentFsliId: f.parent_fsli_id,
+          parentFsliCode: f.parent_code || null,
+          parentFsliName: f.parent_name || null,
+          source: f.source || 'SYSTEM',
+          active: Boolean(f.active),
+          reportingNodeId: null,
+          reportingNodeCode: null,
+          reportingNodeName: null,
+          scheduleCode: null,
+          scheduleName: null,
+          scheduleNumber: null,
+          statementCode: null,
+          mappingCondition: null,
+          mappingStatus: 'UNMAPPED',
+          isInherited: false,
+          inheritedFromFsliName: null,
+          inheritedFromFsliCode: null,
+          compatibilityStatus: 'UNKNOWN',
+          compatibilityMessage: 'No reporting node assigned. Amounts mapped to this FSLI will not appear in Notes & Schedules until mapped.',
+          ledgerCount: ledgerCountMap.get(f.id) || 0,
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+export function saveFsliNodeMapping(
+  input: SaveFSLINodeMappingInput,
+  database?: Database.Database,
+): { success: boolean; mappingId: string } {
+  const db = database || getDatabase();
+  ensureReportingHierarchyTables(db);
+
+  const { fsliId, reportingNodeId, mappingCondition } = input;
+  if (!fsliId) throw new Error('FSLI ID is required.');
+  if (!reportingNodeId) throw new Error('Reporting Node ID is required.');
+
+  const fsli = db.prepare('SELECT id, fsli_code, fsli_name FROM FSLI WHERE id = ?').get(fsliId) as { id: string } | undefined;
+  if (!fsli) throw new Error(`FSLI not found with ID: ${fsliId}`);
+
+  const node = db.prepare('SELECT id, node_code, node_name FROM ReportingNode WHERE id = ? OR node_code = ?').get(reportingNodeId, reportingNodeId) as { id: string; node_code: string } | undefined;
+  if (!node) throw new Error(`Reporting Node not found with ID: ${reportingNodeId}`);
+
+  const now = new Date().toISOString();
+  const mappingId = `fnm-${fsli.id}-${node.id}-${mappingCondition || 'all'}`;
+
+  db.transaction(() => {
+    if (mappingCondition) {
+      db.prepare('DELETE FROM FSLIToReportingNode WHERE fsli_id = ? AND mapping_condition = ?').run(fsli.id, mappingCondition);
+    } else {
+      db.prepare("DELETE FROM FSLIToReportingNode WHERE fsli_id = ? AND (mapping_condition IS NULL OR mapping_condition = '')").run(fsli.id);
+    }
+
+    db.prepare(`
+      INSERT INTO FSLIToReportingNode (id, fsli_id, reporting_node_id, mapping_condition, is_default, created_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+    `).run(mappingId, fsli.id, node.id, mappingCondition || null, now);
+  })();
+
+  return { success: true, mappingId };
+}
+
+export function deleteFsliNodeMapping(
+  fsliId: string,
+  mappingCondition?: string | null,
+  database?: Database.Database,
+): boolean {
+  const db = database || getDatabase();
+  if (mappingCondition) {
+    db.prepare('DELETE FROM FSLIToReportingNode WHERE fsli_id = ? AND mapping_condition = ?').run(fsliId, mappingCondition);
+  } else {
+    db.prepare("DELETE FROM FSLIToReportingNode WHERE fsli_id = ? AND (mapping_condition IS NULL OR mapping_condition = '')").run(fsliId);
+  }
+  return true;
+}
+
+export function createFSLIFromDb(data: CreateFSLIInput, dbInstance?: Database.Database): FSLIRecord {
+  return createFSLI(data, dbInstance);
+}
+
+export function getReportingNodeOptionsFromDb(db: Database.Database = getDatabase()): ReportingNodeOption[] {
+  return getReportingNodeOptions(db);
+}
+
+export function getFsliNodeMappingsFromDb(db: Database.Database = getDatabase()): FSLINodeMappingRow[] {
+  return getFsliNodeMappings(db);
+}
+
+export function saveFsliNodeMappingFromDb(input: SaveFSLINodeMappingInput, db: Database.Database = getDatabase()): { success: boolean; mappingId: string } {
+  return saveFsliNodeMapping(input, db);
+}
+
+export function saveFsliNodeMappingInDb(input: SaveFSLINodeMappingInput, db: Database.Database = getDatabase()): { success: boolean; mappingId: string } {
+  return saveFsliNodeMapping(input, db);
+}
+
+export function deleteFsliNodeMappingFromDb(fsliId: string, mappingCondition?: string | null, db: Database.Database = getDatabase()): boolean {
+  return deleteFsliNodeMapping(fsliId, mappingCondition, db);
+}
+
 
 // ── Phase 11: Notes & Schedules Engine ──────────────────────────────────────
 

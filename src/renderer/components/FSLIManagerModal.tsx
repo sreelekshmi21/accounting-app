@@ -3,6 +3,7 @@ import type {
   FSLIRecord,
   CreateFSLIInput,
   UpdateFSLIInput,
+  ReportingNodeOption,
 } from '../../electron-api';
 
 interface FSLIManagerModalProps {
@@ -58,6 +59,9 @@ export default function FSLIManagerModal({
     active: true,
   });
 
+  const [reportingNodeOptions, setReportingNodeOptions] = useState<ReportingNodeOption[]>([]);
+  const [selectedReportingNodeId, setSelectedReportingNodeId] = useState<string>('');
+
   // Expand/collapse state for tree nodes
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
@@ -86,9 +90,21 @@ export default function FSLIManagerModal({
     }
   };
 
+  const loadReportingNodes = async () => {
+    try {
+      if (window.electronAPI?.listReportingNodeOptions) {
+        const options = await window.electronAPI.listReportingNodeOptions();
+        setReportingNodeOptions(options);
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
   useEffect(() => {
     if (isOpen) {
       loadFSLIs();
+      loadReportingNodes();
       if (initialCreateMode) {
         handleStartCreate();
       } else {
@@ -103,6 +119,7 @@ export default function FSLIManagerModal({
     setIsCreating(true);
     setEditingFSLI(null);
     setParentFSLIForCreate(parentFSLI || null);
+    setSelectedReportingNodeId('');
     setForm({
       fsliName: '',
       fsliCode: '',
@@ -121,6 +138,15 @@ export default function FSLIManagerModal({
     setEditingFSLI(item);
     setIsCreating(false);
     setParentFSLIForCreate(null);
+    setSelectedReportingNodeId('');
+    if (window.electronAPI?.listFSLINodeMappings) {
+      window.electronAPI.listFSLINodeMappings().then((mappings) => {
+        const row = mappings.find((m) => m.fsliId === item.id);
+        if (row?.reportingNodeId) {
+          setSelectedReportingNodeId(row.reportingNodeId);
+        }
+      }).catch(() => {});
+    }
     setForm({
       fsliName: item.fsliName,
       fsliCode: item.fsliCode || '',
@@ -179,6 +205,7 @@ export default function FSLIManagerModal({
           displayOrder: Number(form.displayOrder) || 1000,
           active: form.active,
           parentFSLIId: parentFSLIForCreate?.id,
+          reportingNodeId: selectedReportingNodeId || undefined,
         };
 
         const created = await window.electronAPI.createFSLI(input);
@@ -209,8 +236,15 @@ export default function FSLIManagerModal({
         };
 
         const updated = await window.electronAPI.updateFSLI(editingFSLI.id, updateInput);
+        if (selectedReportingNodeId && window.electronAPI?.saveFSLINodeMapping) {
+          await window.electronAPI.saveFSLINodeMapping({
+            fsliId: editingFSLI.id,
+            reportingNodeId: selectedReportingNodeId,
+          });
+        }
         showToast(`Updated FSLI "${updated.fsliName}" successfully.`);
         setEditingFSLI(null);
+        setSelectedReportingNodeId('');
         await loadFSLIs();
         onFSLIChanged();
       }
@@ -698,6 +732,36 @@ export default function FSLIManagerModal({
                     <span className="slider-round"></span>
                   </label>
                 </div>
+              </div>
+
+              {/* Target Reporting Node Selection */}
+              <div className="form-group" style={{ marginTop: '14px', background: '#0f172a', padding: '12px', borderRadius: '6px', border: '1px solid #334155' }}>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#f8fafc', fontWeight: 600 }}>
+                  <span>🎯 Notes & Schedules Target Node</span>
+                  <span style={{ fontSize: '0.75rem', color: '#38bdf8' }}>
+                    {parentFSLIForCreate ? 'Explicit or Inherited' : 'Recommended'}
+                  </span>
+                </label>
+                <select
+                  value={selectedReportingNodeId}
+                  onChange={(e) => setSelectedReportingNodeId(e.target.value)}
+                  className="form-input"
+                  style={{ background: '#1e293b', color: '#f8fafc', borderColor: '#475569', marginTop: '6px' }}
+                >
+                  <option value="">
+                    {parentFSLIForCreate
+                      ? '⚡ Inherit destination from parent FSLI (or override later)'
+                      : '-- Select Target Reporting Node (or assign in FSLI-to-Node Mapping) --'}
+                  </option>
+                  {reportingNodeOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      [{opt.nodeCode}] {opt.nodeName} {opt.scheduleNumber ? `(Note ${opt.scheduleNumber})` : `(${opt.statementCode})`}
+                    </option>
+                  ))}
+                </select>
+                <span className="form-hint" style={{ color: '#94a3b8', fontSize: '0.8rem', marginTop: '6px', display: 'block' }}>
+                  Controls which line in Notes & Schedules this FSLI will aggregate into. Newly created child FSLIs assigned here flow directly to the selected note line without silently defaulting to a parent schedule.
+                </span>
               </div>
 
               <div className="form-actions-row">

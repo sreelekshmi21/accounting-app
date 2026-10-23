@@ -102,6 +102,8 @@ export const VALIDATION_IDS = {
   // Mapping & FSLI
   FSLI_UNMAPPED: 'FSLI_UNMAPPED',
   REPORTING_NODE_UNMAPPED: 'REPORTING_NODE_UNMAPPED',
+  REPORTING_NODE_INHERITED: 'REPORTING_NODE_INHERITED',
+  REPORTING_NODE_INCOMPATIBLE: 'REPORTING_NODE_INCOMPATIBLE',
   MANDATORY_MAPPING_MISSING: 'MANDATORY_MAPPING_MISSING',
   REQUIRED_CLASSIFICATION: 'REQUIRED_CLASSIFICATION',
 
@@ -679,19 +681,22 @@ function validateConsolidationAndBranch(ctx: ValidationContext, results: FinalVa
 
 function validateMappingAndClassifications(ctx: ValidationContext, results: FinalValidationResult[]) {
   const unmapped = ctx.reportingData.unmappedLedgers || [];
+  const fsliRows = ctx.reportingData.fsliRows || [];
 
-  if (unmapped.length > 0) {
-    for (const u of unmapped) {
+  // 1. Ledger-to-FSLI Mapping Check
+  const unmappedLedgersWithoutFsli = unmapped.filter((u) => u.mappingStatus === 'Unmapped' || u.net !== 0);
+  if (unmappedLedgersWithoutFsli.length > 0) {
+    for (const u of unmappedLedgersWithoutFsli) {
       results.push({
         validation_id: VALIDATION_IDS.FSLI_UNMAPPED,
         severity: 'ERROR',
         status: 'ERROR',
         category: 'Mapping / FSLI',
-        description: `Mandatory ledger "${u.ledgerName}" is unmapped in reporting hierarchy.`,
-        affected_module: 'Mapping / Reporting Hierarchy',
+        description: `Ledger "${u.ledgerName}" is not mapped to an FSLI.`,
+        affected_module: 'Account Mapping',
         affected_ledger: u.ledgerName,
         amount: Math.abs(u.net || 0),
-        resolution: 'Assign the affected ledger to the appropriate FSLI and Reporting Node.',
+        resolution: 'Map the affected ledger to the appropriate FSLI in Mapping Workbench.',
         financialYear: ctx.financialYearLabel,
         unitId: u.unitId,
         unitName: u.unitName,
@@ -708,12 +713,99 @@ function validateMappingAndClassifications(ctx: ValidationContext, results: Fina
       severity: 'PASS',
       status: 'PASS',
       category: 'Mapping / FSLI',
-      description: 'All active ledgers are mapped to valid FSLIs and Reporting Nodes.',
-      affected_module: 'Mapping / Reporting Hierarchy',
+      description: 'All active ledgers are mapped to valid FSLIs.',
+      affected_module: 'Account Mapping',
       amount: 0,
-      resolution: 'No action needed. Mapping complete.',
+      resolution: 'No action needed. Ledger mapping complete.',
       financialYear: ctx.financialYearLabel,
     });
+  }
+
+  // 2. FSLI-to-Reporting-Node Mapping Check (distinguish explicit, unmapped, inherited, invalid)
+  const activeFslis = fsliRows.filter((f) => f.fsliId !== 'unmapped-pending' && (f.cyDebit > 0 || f.cyCredit > 0 || f.ledgerCount > 0));
+  const unmappedFslis = activeFslis.filter((f) => !f.reportingNodeCode || f.mappingType === 'UNMAPPED');
+  const inheritedFslis = activeFslis.filter((f) => f.isInherited === true || f.mappingType === 'INHERITED');
+
+  const invalidFslis = activeFslis.filter((f) => {
+    if (!f.reportingNodeCode) return false;
+    const nodeStmt = ctx.db.prepare(`
+      SELECT rs.schedule_type, rstmt.statement_code
+      FROM ReportingNode rn
+      JOIN ReportingSchedule rs ON rn.schedule_id = rs.id
+      JOIN ReportingStatement rstmt ON rs.statement_id = rstmt.id
+      WHERE rn.node_code = ?
+    `).get(f.reportingNodeCode) as { schedule_type: string; statement_code: 'BS' | 'IE' } | undefined;
+
+    if (!nodeStmt) return false;
+    if ((f.category === 'Income' || f.category === 'Expense') && nodeStmt.statement_code === 'BS') {
+      return true;
+    }
+    if ((f.category === 'Asset' || f.category === 'Liability' || f.category === 'Equity') && nodeStmt.statement_code === 'IE') {
+      return true;
+    }
+    return false;
+  });
+
+  if (unmappedFslis.length > 0) {
+    for (const uf of unmappedFslis) {
+      results.push({
+        validation_id: VALIDATION_IDS.REPORTING_NODE_UNMAPPED,
+        severity: 'ERROR',
+        status: 'ERROR',
+        category: 'Mapping / FSLI',
+        description: `FSLI "${uf.fsliName}" (${uf.fsliCode}) has active balances but no reporting node assigned. Amounts will not appear in Notes & Schedules.`,
+        affected_module: 'FSLI-to-Node Mapping',
+        amount: Math.abs(uf.cyNet || 0),
+        resolution: 'Assign an appropriate Reporting Node in the FSLI-to-Reporting-Node Mapping screen.',
+        financialYear: ctx.financialYearLabel,
+      });
+    }
+  } else {
+    results.push({
+      validation_id: VALIDATION_IDS.REPORTING_NODE_UNMAPPED,
+      severity: 'PASS',
+      status: 'PASS',
+      category: 'Mapping / FSLI',
+      description: 'All active FSLIs have assigned Reporting Nodes.',
+      affected_module: 'FSLI-to-Node Mapping',
+      amount: 0,
+      resolution: 'No action needed. All active FSLIs are mapped to reporting nodes.',
+      financialYear: ctx.financialYearLabel,
+    });
+  }
+
+  // 3. Inherited Mappings Notice/Warning
+  if (inheritedFslis.length > 0) {
+    for (const inf of inheritedFslis) {
+      results.push({
+        validation_id: VALIDATION_IDS.REPORTING_NODE_INHERITED,
+        severity: 'WARNING',
+        status: 'WARNING',
+        category: 'Mapping / FSLI',
+        description: `FSLI "${inf.fsliName}" (${inf.fsliCode}) is using inherited reporting node "${inf.reportingNodeName || inf.reportingNodeCode}". Verify whether an explicit child schedule line is required.`,
+        affected_module: 'FSLI-to-Node Mapping',
+        amount: Math.abs(inf.cyNet || 0),
+        resolution: 'Open FSLI-to-Reporting-Node Mapping screen and assign an explicit node if this child FSLI should not share the parent schedule line.',
+        financialYear: ctx.financialYearLabel,
+      });
+    }
+  }
+
+  // 4. Incompatible/Invalid Node Mappings
+  if (invalidFslis.length > 0) {
+    for (const inv of invalidFslis) {
+      results.push({
+        validation_id: VALIDATION_IDS.REPORTING_NODE_INCOMPATIBLE,
+        severity: 'ERROR',
+        status: 'ERROR',
+        category: 'Mapping / FSLI',
+        description: `FSLI "${inv.fsliName}" (${inv.fsliCode}) has an incompatible reporting node assignment.`,
+        affected_module: 'FSLI-to-Node Mapping',
+        amount: Math.abs(inv.cyNet || 0),
+        resolution: 'Reassign to a compatible reporting node matching the FSLI category.',
+        financialYear: ctx.financialYearLabel,
+      });
+    }
   }
 
   // Required Classification Check

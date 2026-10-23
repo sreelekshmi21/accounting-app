@@ -18,6 +18,7 @@ const NAV_ITEMS: { label: string; page: AppPage }[] = [
     { label: 'Adjustments', page: 'adjustments' },
     { label: 'Consolidation', page: 'consolidation' },
     { label: 'Reporting & FSLI', page: 'reporting-hierarchy' },
+    { label: 'FSLI-to-Node Mapping', page: 'fsli-node-mapping' },
     { label: 'Notes & Schedules', page: 'notes-schedules' },
     { label: 'Financial Statements', page: 'financial-statements' },
     { label: 'Final Validation', page: 'final-validation' },

@@ -59,6 +59,10 @@ export interface FSLISummaryRow {
   pyNet: number;
   ledgerCount: number;
   status: 'Mapped' | 'Unmapped';
+  reportingNodeCode?: string;
+  reportingNodeName?: string;
+  mappingType?: 'EXPLICIT' | 'INHERITED' | 'UNMAPPED' | 'INVALID';
+  isInherited?: boolean;
 }
 
 export interface NodeLedgerContribution {
@@ -419,11 +423,157 @@ export function ensureReportingHierarchyTables(db: Database.Database): void {
         }
       }
     }
+
+    // Safe automated migration for existing unmapped child FSLIs:
+    // When child FSLIs were created under Note 26 (Community Welfare) such as Function & Festival Expenses,
+    // ensure they are mapped to their intended Note 26 ReportingNodes rather than silently inheriting Free Education.
+    try {
+      const note26NodeMap: Record<string, string> = {
+        'festival': 'N_26_FEST',
+        'fest': 'N_26_FEST',
+        'function': 'N_26_FEST',
+        'pooja': 'N_26_FEST',
+        'food': 'N_26_FOOD',
+        'annadanam': 'N_26_FOOD',
+        'medicine': 'N_26_MED',
+        'treatment': 'N_26_MED',
+        'assistance': 'N_26_OTH_ASST',
+        'administrative': 'N_26_ADM',
+        'education': 'N_26_EDU',
+      };
+
+      const unmappedChildFslis = db.prepare(`
+        SELECT f.id, f.fsli_code, f.fsli_name, p.fsli_code as parent_code
+        FROM FSLI f
+        JOIN FSLI p ON f.parent_fsli_id = p.id
+        WHERE p.fsli_code = 'COM_WFR' OR p.fsli_name LIKE '%Community Welfare%'
+      `).all() as Array<{ id: string; fsli_code: string; fsli_name: string; parent_code: string }>;
+
+      for (const cf of unmappedChildFslis) {
+        const hasMapping = db.prepare('SELECT 1 FROM FSLIToReportingNode WHERE fsli_id = ?').get(cf.id);
+        if (!hasMapping) {
+          const lowerName = cf.fsli_name.toLowerCase();
+          let targetNodeCode: string | null = null;
+          for (const [kw, code] of Object.entries(note26NodeMap)) {
+            if (lowerName.includes(kw)) {
+              targetNodeCode = code;
+              break;
+            }
+          }
+          if (targetNodeCode) {
+            const nodeRow = db.prepare('SELECT id FROM ReportingNode WHERE node_code = ?').get(targetNodeCode) as { id: string } | undefined;
+            if (nodeRow) {
+              const mappingId = `fnm-${cf.id}-${nodeRow.id}-migrated`;
+              insertMapping.run(mappingId, cf.id, nodeRow.id, null, now);
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal migration check
+    }
   } catch (err: any) {
     if (!err.message?.includes('readonly')) {
       throw err;
     }
   }
+}
+
+export interface ResolvedFsliNodeMapping {
+  nodeId: string | null;
+  nodeCode: string | null;
+  nodeName: string | null;
+  isInherited: boolean;
+  inheritedFromFsliId: string | null;
+  inheritedFromFsliCode: string | null;
+  mappingCondition: 'DEBIT' | 'CREDIT' | null;
+}
+
+/**
+ * Public resolver to determine the reporting node destination for an FSLI.
+ * Follows the explicit assignment first, falling back to parent hierarchy if unmapped.
+ */
+export function resolveNodeMappingForFsli(
+  db: Database.Database,
+  fsliId: string,
+  condition?: 'DEBIT' | 'CREDIT' | null,
+): ResolvedFsliNodeMapping {
+  const directRow = db.prepare(`
+    SELECT fnm.reporting_node_id, rn.node_code, rn.node_name, fnm.mapping_condition
+    FROM FSLIToReportingNode fnm
+    JOIN ReportingNode rn ON fnm.reporting_node_id = rn.id
+    WHERE fnm.fsli_id = ?
+      AND (fnm.mapping_condition = ? OR fnm.mapping_condition IS NULL OR ? IS NULL)
+    ORDER BY CASE WHEN fnm.mapping_condition = ? THEN 0 WHEN fnm.mapping_condition IS NULL THEN 1 ELSE 2 END
+    LIMIT 1
+  `).get(fsliId, condition || null, condition || null, condition || null) as {
+    reporting_node_id: string;
+    node_code: string;
+    node_name: string;
+    mapping_condition: 'DEBIT' | 'CREDIT' | null;
+  } | undefined;
+
+  if (directRow) {
+    return {
+      nodeId: directRow.reporting_node_id,
+      nodeCode: directRow.node_code,
+      nodeName: directRow.node_name,
+      isInherited: false,
+      inheritedFromFsliId: null,
+      inheritedFromFsliCode: null,
+      mappingCondition: directRow.mapping_condition,
+    };
+  }
+
+  // Hierarchical parent traversal
+  let currentId: string | null = fsliId;
+  const visited = new Set<string>();
+
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const parentRow = db.prepare('SELECT parent_fsli_id FROM FSLI WHERE id = ?').get(currentId) as { parent_fsli_id: string | null } | undefined;
+    const parentId = parentRow?.parent_fsli_id || null;
+    if (!parentId) break;
+
+    const parentNodeRow = db.prepare(`
+      SELECT fnm.reporting_node_id, rn.node_code, rn.node_name, fnm.mapping_condition
+      FROM FSLIToReportingNode fnm
+      JOIN ReportingNode rn ON fnm.reporting_node_id = rn.id
+      WHERE fnm.fsli_id = ?
+        AND (fnm.mapping_condition = ? OR fnm.mapping_condition IS NULL OR ? IS NULL)
+      ORDER BY CASE WHEN fnm.mapping_condition = ? THEN 0 WHEN fnm.mapping_condition IS NULL THEN 1 ELSE 2 END
+      LIMIT 1
+    `).get(parentId, condition || null, condition || null, condition || null) as {
+      reporting_node_id: string;
+      node_code: string;
+      node_name: string;
+      mapping_condition: 'DEBIT' | 'CREDIT' | null;
+    } | undefined;
+
+    if (parentNodeRow) {
+      const parentFsli = db.prepare('SELECT fsli_code FROM FSLI WHERE id = ?').get(parentId) as { fsli_code: string } | undefined;
+      return {
+        nodeId: parentNodeRow.reporting_node_id,
+        nodeCode: parentNodeRow.node_code,
+        nodeName: parentNodeRow.node_name,
+        isInherited: true,
+        inheritedFromFsliId: parentId,
+        inheritedFromFsliCode: parentFsli?.fsli_code || null,
+        mappingCondition: parentNodeRow.mapping_condition,
+      };
+    }
+    currentId = parentId;
+  }
+
+  return {
+    nodeId: null,
+    nodeCode: null,
+    nodeName: null,
+    isInherited: false,
+    inheritedFromFsliId: null,
+    inheritedFromFsliCode: null,
+    mappingCondition: null,
+  };
 }
 
 /**
@@ -492,7 +642,7 @@ export function generateReportingHierarchyData(
       // Find latest successful batch for unit + fy
       const latestBatch = db.prepare(`
         SELECT id FROM ImportBatch
-        WHERE entity_id = 'default-entity' AND unit_id = ? AND financial_year_id = ? AND status IN ('SUCCESS', 'Active')
+        WHERE unit_id = ? AND financial_year_id = ? AND (UPPER(status) IN ('SUCCESS', 'ACTIVE') OR status IS NULL)
         ORDER BY import_timestamp DESC LIMIT 1
       `).get(uid, financialYearId) as { id: string } | undefined;
       if (latestBatch) {
@@ -1527,6 +1677,19 @@ export function generateReportingHierarchyData(
     aggFSLICr += f.cyCredit;
     const netCY = f.cyDebit - f.cyCredit;
     const netPY = f.pyDebit - f.pyCredit;
+    const hasExplicit = fsliNodeMappingMap.has(f.fsliId);
+    const resolvedMapping = resolveNodeMappingForFsli(f.fsliId);
+    const targetNodeCode = resolvedMapping?.defaultNodeCode || resolvedMapping?.debitNodeCode || resolvedMapping?.creditNodeCode;
+    const targetNode = targetNodeCode ? nodeMap.get(targetNodeCode) : null;
+    let mappingType: 'EXPLICIT' | 'INHERITED' | 'UNMAPPED' | 'INVALID' = 'UNMAPPED';
+    if (f.fsliId === 'unmapped-pending') {
+      mappingType = 'UNMAPPED';
+    } else if (hasExplicit) {
+      mappingType = 'EXPLICIT';
+    } else if (resolvedMapping) {
+      mappingType = 'INHERITED';
+    }
+
     fsliRows.push({
       fsliId: f.fsliId,
       fsliCode: f.fsliCode,
@@ -1540,7 +1703,11 @@ export function generateReportingHierarchyData(
       pyCredit: round2(f.pyCredit),
       pyNet: round2(netPY),
       ledgerCount: f.ledgerCount,
-      status: f.fsliId === 'unmapped-pending' ? 'Unmapped' : 'Mapped',
+      status: f.fsliId === 'unmapped-pending' || mappingType === 'UNMAPPED' ? 'Unmapped' : 'Mapped',
+      reportingNodeCode: targetNodeCode || undefined,
+      reportingNodeName: targetNode?.nodeName || undefined,
+      mappingType,
+      isInherited: mappingType === 'INHERITED',
     });
   }
 

@@ -11,6 +11,7 @@ import type {
 
 interface ReportingHierarchyWorkbenchProps {
   onNavigateToNotesSchedules?: () => void;
+  onNavigateToFsliNodeMapping?: () => void;
   onNavigateToConsolidation?: () => void;
   onNavigateToAdjustments?: () => void;
   onNavigateToRegrouping?: () => void;
@@ -33,6 +34,7 @@ type TabType =
 
 export default function ReportingHierarchyWorkbench({
   onNavigateToNotesSchedules,
+  onNavigateToFsliNodeMapping,
   onNavigateToConsolidation,
   onNavigateToAdjustments,
   onNavigateToRegrouping,
@@ -221,6 +223,16 @@ export default function ReportingHierarchyWorkbench({
         </div>
 
         <div style={{ display: 'flex', gap: '10px' }}>
+          {onNavigateToFsliNodeMapping && (
+            <button
+              className="btn btn-secondary"
+              onClick={onNavigateToFsliNodeMapping}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#0284c7', color: '#ffffff', borderColor: '#0369a1' }}
+              title="Configure mapping from FSLIs to Notes & Schedules reporting nodes"
+            >
+              <span>🔗</span> FSLI-to-Node Mapping
+            </button>
+          )}
           {onNavigateToNotesSchedules && (
             <button
               className="btn btn-secondary"
@@ -992,11 +1004,11 @@ export default function ReportingHierarchyWorkbench({
                     <th style={{ padding: '8px' }}>FSLI Code</th>
                     <th style={{ padding: '8px' }}>FSLI Name</th>
                     <th style={{ padding: '8px' }}>Category</th>
-                    <th style={{ padding: '8px', textAlign: 'right' }}>CY Debit</th>
-                    <th style={{ padding: '8px', textAlign: 'right' }}>CY Credit</th>
+                    <th style={{ padding: '8px' }}>Reporting Node Destination</th>
                     <th style={{ padding: '8px', textAlign: 'right' }}>CY Net</th>
                     <th style={{ padding: '8px', textAlign: 'right' }}>PY Net</th>
                     <th style={{ padding: '8px', textAlign: 'center' }}>Ledgers</th>
+                    <th style={{ padding: '8px', textAlign: 'center' }}>Node Mapping</th>
                     <th style={{ padding: '8px', textAlign: 'center' }}>Status</th>
                   </tr>
                 </thead>
@@ -1009,11 +1021,23 @@ export default function ReportingHierarchyWorkbench({
                         <td style={{ padding: '8px', color: '#38bdf8' }}><code>{f.fsliCode}</code></td>
                         <td style={{ padding: '8px', color: '#f8fafc', fontWeight: 500 }}>{f.fsliName}</td>
                         <td style={{ padding: '8px', color: '#94a3b8' }}>{f.category}</td>
-                        <td style={{ padding: '8px', textAlign: 'right' }}>{formatCurrency(f.cyDebit)}</td>
-                        <td style={{ padding: '8px', textAlign: 'right' }}>{formatCurrency(f.cyCredit)}</td>
+                        <td style={{ padding: '8px' }}>
+                          {f.reportingNodeName ? (
+                            <span style={{ color: f.isInherited ? '#fbbf24' : '#a7f3d0' }}>
+                              {f.reportingNodeCode ? `[${f.reportingNodeCode}] ` : ''}{f.reportingNodeName}
+                            </span>
+                          ) : (
+                            <span style={{ color: '#f87171', fontStyle: 'italic' }}>Pending Assignment</span>
+                          )}
+                        </td>
                         <td style={{ padding: '8px', textAlign: 'right', fontWeight: 600, color: f.cyNet >= 0 ? '#4ade80' : '#f87171' }}>{formatCurrency(f.cyNet)}</td>
                         <td style={{ padding: '8px', textAlign: 'right', color: '#94a3b8' }}>{formatCurrency(f.pyNet)}</td>
                         <td style={{ padding: '8px', textAlign: 'center' }}><span className="badge badge-secondary">{f.ledgerCount}</span></td>
+                        <td style={{ padding: '8px', textAlign: 'center' }}>
+                          {(f.mappingType === 'EXPLICIT' || (f.mappingType as any) === 'Explicit') && <span className="badge badge-success" style={{ background: '#065f46', color: '#a7f3d0' }}>Explicit</span>}
+                          {(f.mappingType === 'INHERITED' || (f.mappingType as any) === 'Inherited') && <span className="badge badge-warning" style={{ background: '#78350f', color: '#fde68a' }} title="Inherited from parent FSLI">Inherited</span>}
+                          {(!f.mappingType || f.mappingType === 'UNMAPPED' || (f.mappingType as any) === 'None') && <span className="badge badge-danger" style={{ background: '#7f1d1d', color: '#fecaca' }}>None</span>}
+                        </td>
                         <td style={{ padding: '8px', textAlign: 'center' }}>
                           <span className={`badge ${f.status === 'Mapped' ? 'badge-success' : 'badge-warning'}`}>{f.status}</span>
                         </td>
@@ -1027,18 +1051,25 @@ export default function ReportingHierarchyWorkbench({
           {/* TAB 8: UNMAPPED LEDGERS TRACKER */}
           {activeTab === 'unmapped' && (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
                 <div>
                   <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '1.1rem' }}>Unmapped Ledgers Diagnostic Tracker</h3>
                   <span style={{ fontSize: '0.85rem', color: '#94a3b8' }}>
                     {reportData.unmappedLedgers.length} ledger(s) pending classification/mapping.
                   </span>
                 </div>
-                {onNavigateToMapping && (
-                  <button className="btn btn-primary btn-sm" onClick={onNavigateToMapping}>
-                    Go to Phase 5 Mapping Workbench →
-                  </button>
-                )}
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  {onNavigateToFsliNodeMapping && (
+                    <button className="btn btn-secondary btn-sm" onClick={onNavigateToFsliNodeMapping} style={{ background: '#0284c7', color: '#fff', border: 'none' }}>
+                      FSLI-to-Node Mapping Workbench →
+                    </button>
+                  )}
+                  {onNavigateToMapping && (
+                    <button className="btn btn-primary btn-sm" onClick={onNavigateToMapping}>
+                      Go to Phase 5 Mapping Workbench →
+                    </button>
+                  )}
+                </div>
               </div>
 
               {reportData.unmappedLedgers.length === 0 ? (

@@ -29,6 +29,7 @@ export type AppPage =
   | 'adjustments'
   | 'consolidation'
   | 'reporting-hierarchy'
+  | 'fsli-node-mapping'
   | 'notes-schedules'
   | 'financial-statements'
   | 'final-validation'

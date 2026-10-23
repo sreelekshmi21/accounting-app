@@ -89,6 +89,10 @@ import {
   getReportingHierarchyDataFromDb,
   getLedgerProvenanceFromDb,
   saveLedgerReportingOverrideInDb,
+  getFsliNodeMappingsFromDb,
+  saveFsliNodeMappingInDb,
+  deleteFsliNodeMappingFromDb,
+  getReportingNodeOptionsFromDb,
   // Phase 11
   getNotesDataFromDb,
   getNoteDrillDownFromDb,
@@ -830,6 +834,26 @@ ipcMain.handle('reporting:saveLedgerReportingOverride', async (_event, ledgerId:
 /** Runs Phase 10 automated verification tests. */
 ipcMain.handle('reporting:runTests', async () => {
   return runReportingHierarchyEngineTests();
+});
+
+/** Lists all FSLIs with their reporting-node mapping status. */
+ipcMain.handle('reporting:listFSLINodeMappings', async () => {
+  return getFsliNodeMappingsFromDb();
+});
+
+/** Assigns or updates an FSLI-to-reporting-node mapping. */
+ipcMain.handle('reporting:saveFSLINodeMapping', async (_event, input: any) => {
+  return saveFsliNodeMappingInDb(input);
+});
+
+/** Deletes an explicit FSLI-to-reporting-node mapping. */
+ipcMain.handle('reporting:deleteFSLINodeMapping', async (_event, fsliId: string, mappingCondition?: string | null) => {
+  return deleteFsliNodeMappingFromDb(fsliId, mappingCondition);
+});
+
+/** Lists all available reporting node targets for mapping assignment. */
+ipcMain.handle('reporting:listReportingNodeOptions', async () => {
+  return getReportingNodeOptionsFromDb();
 });
 
 // ── Phase 11: Notes & Schedules Engine IPC Handlers ─────────────────────────

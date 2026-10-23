@@ -437,6 +437,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   runReportingHierarchyTests: () =>
     ipcRenderer.invoke('reporting:runTests'),
 
+  /** Lists all FSLIs with their reporting-node mapping status. */
+  listFSLINodeMappings: () =>
+    ipcRenderer.invoke('reporting:listFSLINodeMappings'),
+
+  /** Assigns or updates an FSLI-to-reporting-node mapping. */
+  saveFSLINodeMapping: (input: import('./electron-api').SaveFSLINodeMappingInput) =>
+    ipcRenderer.invoke('reporting:saveFSLINodeMapping', input),
+
+  /** Deletes an explicit FSLI-to-reporting-node mapping. */
+  deleteFSLINodeMapping: (fsliId: string, mappingCondition?: string | null) =>
+    ipcRenderer.invoke('reporting:deleteFSLINodeMapping', fsliId, mappingCondition),
+
+  /** Lists all available reporting node targets for mapping assignment. */
+  listReportingNodeOptions: () =>
+    ipcRenderer.invoke('reporting:listReportingNodeOptions'),
+
   // ── Phase 11: Notes & Schedules Engine ────────────────────────
   /** Fetches complete Phase 11 Notes & Schedules dataset (Notes 4-33). */
   getNotesData: (
