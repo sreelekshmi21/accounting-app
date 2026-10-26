@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
+import { applyPendingDatabaseReset, scheduleDatabaseResetOnUninstall } from './db-reset';
 import {
   initDatabase,
   closeDatabase,
@@ -139,6 +140,21 @@ import { runFinalValidationEngineTests } from './test-final-validation-engine';
 import { runExportEngineTests } from './test-export-engine';
 import { runReportCatalogueTests } from './test-report-catalogue';
 
+// Squirrel.Windows uninstall hook: Squirrel removes only the program folder
+// (%LOCALAPPDATA%), never userData (%APPDATA%). Schedule a database reset so a
+// later reinstall starts with a fresh database. This runs synchronously here,
+// before electron-squirrel-startup quits the app (it waits for Update.exe).
+// `--squirrel-updated` (in-place Squirrel update) deliberately does NOT reset.
+if (process.platform === 'win32' && process.argv[1] === '--squirrel-uninstall') {
+  try {
+    closeDatabase(); // defensive: the DB is never opened during a hook run
+    const result = scheduleDatabaseResetOnUninstall(app.getPath('userData'));
+    console.log('[DB Reset] Uninstall hook:', JSON.stringify(result));
+  } catch (err) {
+    console.error('[DB Reset] Uninstall hook failed:', err);
+  }
+}
+
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
   app.quit();
@@ -176,6 +192,20 @@ const createWindow = () => {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.on('ready', () => {
+  // Squirrel lifecycle hook runs (install/update/uninstall) must not open the
+  // database or show a window; the app is about to quit.
+  if (started) return;
+
+  // Apply a reset scheduled by the uninstaller (no-op on ordinary launches).
+  try {
+    const reset = applyPendingDatabaseReset(app.getPath('userData'));
+    if (reset.attempted) {
+      console.log('[DB Reset] Pending reset applied:', JSON.stringify(reset));
+    }
+  } catch (err) {
+    console.error('[DB Reset] Failed to apply pending reset:', err);
+  }
+
   // Initialize SQLite database before creating any windows
   initDatabase();
   createWindow();
