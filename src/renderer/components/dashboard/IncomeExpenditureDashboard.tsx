@@ -60,6 +60,7 @@ export default function IncomeExpenditureDashboard({
   const {
     financialYearId,
     financialYearLabel,
+    previousFinancialYearId,
     scope,
     unitId,
     unitName,
@@ -116,6 +117,7 @@ export default function IncomeExpenditureDashboard({
           scope,
           unitId: scope === 'UNIT' ? unitId : undefined,
           consolidationRunId: scope === 'CONSOLIDATED' ? consolidationRunId : undefined,
+          previousFinancialYearId: previousFinancialYearId || undefined,
         });
         setStatementData(res);
       } else if (window.electronAPI?.getFinancialStatementsData) {
@@ -124,6 +126,7 @@ export default function IncomeExpenditureDashboard({
           scope,
           unitId: scope === 'UNIT' ? unitId : undefined,
           consolidationRunId: scope === 'CONSOLIDATED' ? consolidationRunId : undefined,
+          previousFinancialYearId: previousFinancialYearId || undefined,
         });
         const ie = fs.incomeExpenditure;
         setStatementData({
@@ -160,7 +163,7 @@ export default function IncomeExpenditureDashboard({
     } finally {
       setLoading(false);
     }
-  }, [financialYearId, scope, unitId, consolidationRunId, unitName, entityName]);
+  }, [financialYearId, previousFinancialYearId, scope, unitId, consolidationRunId, unitName, entityName]);
 
   useEffect(() => {
     fetchStatement();

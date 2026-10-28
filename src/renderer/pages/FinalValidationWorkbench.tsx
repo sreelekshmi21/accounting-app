@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useReportingContext } from '../context/ReportingContext';
 import type {
   FinalValidationDataset,
   FinalValidationResult,
@@ -31,9 +32,14 @@ export default function FinalValidationWorkbench({
   onNavigateToAdjustments,
   onNavigateToMapping,
 }: FinalValidationWorkbenchProps) {
+  const {
+    financialYearId: contextFyId,
+    previousFinancialYearId: contextPyId,
+  } = useReportingContext();
+
   // State: Scope & Selection
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
-  const [selectedFyId, setSelectedFyId] = useState<string>('');
+  const [selectedFyId, setSelectedFyId] = useState<string>(contextFyId || '');
   const [scope, setScope] = useState<'UNIT' | 'CONSOLIDATED'>('CONSOLIDATED');
   const [units, setUnits] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
@@ -111,6 +117,7 @@ export default function FinalValidationWorkbench({
         scope,
         unitId: scope === 'UNIT' ? selectedUnitId : undefined,
         consolidationRunId: scope === 'CONSOLIDATED' ? selectedRunId : undefined,
+        previousFinancialYearId: contextPyId || undefined,
       });
 
       setValidationData(result);
@@ -130,7 +137,7 @@ export default function FinalValidationWorkbench({
     } finally {
       setLoading(false);
     }
-  }, [selectedFyId, scope, selectedUnitId, selectedRunId]);
+  }, [selectedFyId, contextPyId, scope, selectedUnitId, selectedRunId]);
 
   useEffect(() => {
     if (selectedFyId) {

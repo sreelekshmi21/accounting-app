@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useReportingContext } from '../context/ReportingContext';
+import FinancialYearSelector from '../components/dashboard/FinancialYearSelector';
 import type {
   AdjustmentsWorkbenchData,
   AdjustmentRecord,
@@ -128,25 +130,50 @@ export default function AdjustmentsWorkbench({
   const [csInventoryFSLIId, setCsInventoryFSLIId] = useState('');
   const [csNarration, setCsNarration] = useState('');
 
+  const {
+    financialYears: contextFYs,
+    financialYearId: contextCyId,
+    financialYearLabel: contextCyLabel,
+    setFinancialYearId,
+    previousFinancialYearId: contextPyId,
+    previousFinancialYearLabel: contextPyLabel,
+    setPreviousFinancialYearId,
+    comparativeWarning,
+  } = useReportingContext();
+
   // ── Determine CY and PY Financial Years ───────────────────────────────────
   const cyFY = useMemo(() => {
+    if (contextCyId && data?.financialYears) {
+      const match = data.financialYears.find((fy) => fy.id === contextCyId);
+      if (match) return match;
+    }
+    if (contextCyId) {
+      return { id: contextCyId, yearLabel: contextCyLabel || 'Current Year', hasData: true, ledgerCount: 0 };
+    }
     if (!data || data.financialYears.length === 0) return null;
     const withData = data.financialYears.filter((fy) => fy.hasData);
     return withData.length > 0 ? withData[0] : data.financialYears[0];
-  }, [data]);
+  }, [data, contextCyId, contextCyLabel]);
 
   const pyFY = useMemo(() => {
+    if (contextPyId && data?.financialYears) {
+      const match = data.financialYears.find((fy) => fy.id === contextPyId);
+      if (match) return match;
+    }
+    if (contextPyId) {
+      return { id: contextPyId, yearLabel: contextPyLabel || 'Previous Year', hasData: true, ledgerCount: 0 };
+    }
     if (!data || data.financialYears.length < 2) return null;
     const withData = data.financialYears.filter((fy) => fy.hasData);
     return withData.length > 1 ? withData[1] : null;
-  }, [data]);
+  }, [data, contextPyId, contextPyLabel]);
 
   const activeFYId = useMemo(() => {
     if (activeTab === 'PY') return pyFY?.id || null;
     return cyFY?.id || data?.activeFinancialYearId || null;
   }, [activeTab, cyFY, pyFY, data]);
 
-  const pyAvailable = pyFY !== null && pyFY.hasData;
+  const pyAvailable = Boolean(pyFY && (pyFY.hasData ?? true));
 
   // ── Load Data ─────────────────────────────────────────────────────────────
   const loadData = useCallback(async (fyId?: string) => {
@@ -668,15 +695,15 @@ export default function AdjustmentsWorkbench({
               className={`rg-fy-tab ${activeTab === 'CY' ? 'active' : ''}`}
               onClick={() => setActiveTab('CY')}
             >
-              Current Year ({cyFY?.yearLabel || '2025-26'})
+              Current Year ({cyFY?.yearLabel || contextCyLabel || 'Current Year'})
             </button>
             <button
               className={`rg-fy-tab ${activeTab === 'PY' ? 'active' : ''} ${!pyAvailable ? 'disabled' : ''}`}
               onClick={() => pyAvailable && setActiveTab('PY')}
               disabled={!pyAvailable}
-              title={pyAvailable ? `Switch to PY (${pyFY?.yearLabel})` : 'Prior year data not available'}
+              title={pyAvailable ? `Switch to PY (${pyFY?.yearLabel || contextPyLabel})` : 'Prior year data not available'}
             >
-              Prior Year {pyFY ? `(${pyFY.yearLabel})` : '(PY)'}
+              Prior Year {pyFY ? `(${pyFY.yearLabel})` : contextPyLabel ? `(${contextPyLabel})` : '(PY)'}
             </button>
           </div>
 
@@ -712,6 +739,19 @@ export default function AdjustmentsWorkbench({
             + New Adjustment
           </button>
         </div>
+      </div>
+
+      {/* Unified CY/PY Selectors */}
+      <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+        <FinancialYearSelector
+          financialYears={contextFYs.length > 0 ? contextFYs : (data?.financialYears.map(f => ({ id: f.id, label: f.yearLabel, hasData: Boolean(f.hasData), hasDataInScope: Boolean(f.hasData) })) || [])}
+          selectedFyId={contextCyId}
+          onSelectFyId={setFinancialYearId}
+          selectedPyId={contextPyId}
+          onSelectPyId={setPreviousFinancialYearId}
+          comparativeWarning={comparativeWarning}
+          disabled={loading}
+        />
       </div>
 
       {/* KPI Cards */}

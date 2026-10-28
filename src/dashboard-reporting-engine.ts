@@ -105,31 +105,60 @@ export function getDashboardOverview(
     scope?: ReportingScope;
     unitId?: string;
     consolidationRunId?: string;
+    previousFinancialYearId?: string;
   },
 ): DashboardOverviewData {
   const entity = getEntityRecord(db);
 
+  // Check for saved entity CY/PY configuration
+  let savedConfig: { current_financial_year_id: string; previous_financial_year_id?: string | null } | undefined;
+  try {
+    savedConfig = db.prepare(`
+      SELECT current_financial_year_id, previous_financial_year_id
+      FROM EntityFinancialYearConfig
+      WHERE entity_id = ?
+    `).get(entity.id) as any;
+  } catch {
+    // If table not present in test schema
+  }
+
   // 1. Fetch available Financial Years dynamically
   const fyRows = db.prepare(`
-    SELECT fy.id, fy.year_label,
+    SELECT fy.id, fy.year_label, fy.start_date, fy.end_date,
       (SELECT COUNT(*) FROM LedgerBalance lb WHERE lb.financial_year_id = fy.id) as balance_count
     FROM FinancialYear fy
     ORDER BY fy.year_label DESC
-  `).all() as Array<{ id: string; year_label: string; balance_count: number }>;
+  `).all() as Array<{ id: string; year_label: string; start_date?: string | null; end_date?: string | null; balance_count: number }>;
 
-  const financialYears: DashboardFinancialYearOption[] = fyRows.map((f) => ({
-    id: f.id,
-    label: f.year_label,
-    hasData: f.balance_count > 0,
-  }));
-
-  // Determine active FY
+  // Determine active CY
   const activeFy = (financialYearId
     ? fyRows.find((f) => f.id === financialYearId)
-    : null) || fyRows.find((f) => f.balance_count > 0) || fyRows[0];
+    : null)
+    || (savedConfig?.current_financial_year_id
+      ? fyRows.find((f) => f.id === savedConfig!.current_financial_year_id)
+      : null)
+    || fyRows.find((f) => f.balance_count > 0)
+    || fyRows[0];
 
   const fyId = activeFy?.id || '';
   const fyLabel = activeFy?.year_label || '';
+
+  // Determine active PY
+  let activePy: { id: string; year_label: string; start_date?: string | null; end_date?: string | null; balance_count: number } | undefined;
+  if (options?.previousFinancialYearId !== undefined) {
+    if (options.previousFinancialYearId && options.previousFinancialYearId !== 'NONE' && options.previousFinancialYearId !== 'null') {
+      activePy = fyRows.find((f) => f.id === options.previousFinancialYearId);
+    }
+  } else if (savedConfig?.previous_financial_year_id) {
+    activePy = fyRows.find((f) => f.id === savedConfig!.previous_financial_year_id);
+  } else {
+    // Sensible default: prior year with data, or any other year with data
+    activePy = fyRows.find((f) => f.id !== fyId && f.balance_count > 0 && f.year_label < fyLabel)
+      || fyRows.find((f) => f.id !== fyId && f.balance_count > 0)
+      || fyRows.find((f) => f.id !== fyId);
+  }
+  const pyId = activePy?.id || '';
+  const pyLabel = activePy?.year_label || '';
 
   // 2. Fetch available Units dynamically
   const unitRows = db.prepare(`
@@ -180,9 +209,36 @@ export function getDashboardOverview(
     activeRunId = consolidationRuns[0].id;
   }
 
+  // Populate financial years with scope availability
+  const financialYears: DashboardFinancialYearOption[] = fyRows.map((f) => {
+    let hasDataInScope = f.balance_count > 0;
+    if (scope === 'UNIT' && activeUnitId) {
+      try {
+        const row = db.prepare(`
+          SELECT COUNT(*) as cnt FROM Ledger l
+          JOIN LedgerBalance lb ON l.id = lb.ledger_id
+          WHERE lb.financial_year_id = ? AND l.unit_id = ?
+        `).get(f.id, activeUnitId) as { cnt: number } | undefined;
+        hasDataInScope = (row?.cnt || 0) > 0;
+      } catch {
+        // fallback
+      }
+    }
+    return {
+      id: f.id,
+      label: f.year_label,
+      startDate: f.start_date || null,
+      endDate: f.end_date || null,
+      hasData: f.balance_count > 0,
+      hasDataInScope,
+    };
+  });
+
   const selectedContext: ReportingContextData = {
     financialYearId: fyId,
     financialYearLabel: fyLabel,
+    previousFinancialYearId: pyId || undefined,
+    previousFinancialYearLabel: pyLabel || undefined,
     scope,
     entityId: entity.id,
     entityName: entity.name,
@@ -292,6 +348,7 @@ export function getDashboardOverview(
     scope,
     unitId: activeUnitId,
     consolidationRunId: activeRunId,
+    previousFinancialYearId: pyId || undefined,
   });
 
   return {
@@ -1622,12 +1679,36 @@ export function compileComparativeReportingData(
     };
   }
 
+  let activePyId = options?.previousFinancialYearId;
+  if (!activePyId) {
+    try {
+      const cfg = db.prepare('SELECT previous_financial_year_id FROM EntityFinancialYearConfig WHERE entity_id = ?').get(entity.id) as { previous_financial_year_id?: string } | undefined;
+      if (cfg?.previous_financial_year_id) {
+        activePyId = cfg.previous_financial_year_id;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  let previousFinancialYearLabel: string | undefined = undefined;
+  if (activePyId) {
+    try {
+      const pRow = db.prepare('SELECT year_label FROM FinancialYear WHERE id = ?').get(activePyId) as
+        | { year_label?: string }
+        | undefined;
+      previousFinancialYearLabel = pRow?.year_label;
+    } catch {
+      // ignore
+    }
+  }
+
   try {
     const fs = generateFinancialStatements(db, financialYearId, {
       scope,
       unitId: activeUnitId,
       consolidationRunId: activeRunId,
-      previousFinancialYearId: options?.previousFinancialYearId,
+      previousFinancialYearId: activePyId,
     });
 
     const hasPY = fs.hasPY;
@@ -1840,7 +1921,7 @@ export function compileComparativeReportingData(
       unmappedLedgersCount,
       statementStatus: fs.status,
       financialYearLabel: fs.financialYearLabel,
-      previousFinancialYearLabel: fs.previousFinancialYearLabel,
+      previousFinancialYearLabel: fs.previousFinancialYearLabel || previousFinancialYearLabel,
       scope,
       unitName: fs.unitName || unitName,
       entityName: entity.name,
@@ -1856,6 +1937,7 @@ export function compileComparativeReportingData(
       unmappedLedgersCount,
       statementStatus: 'ERROR',
       financialYearLabel,
+      previousFinancialYearLabel,
       scope,
       unitName,
       entityName: entity.name,

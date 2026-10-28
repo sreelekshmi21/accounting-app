@@ -936,11 +936,21 @@ export function generateFinancialStatements(
     status = 'COMPLETE'; // Complete CY statement even without PY
   }
 
+  let previousFinancialYearLabel: string | undefined = undefined;
+  if (options?.previousFinancialYearId) {
+    try {
+      const pRow = database.prepare('SELECT year_label FROM FinancialYear WHERE id = ?').get(options.previousFinancialYearId) as { year_label: string } | undefined;
+      previousFinancialYearLabel = pRow?.year_label;
+    } catch {
+      // ignore
+    }
+  }
+
   return {
     financialYearId,
     financialYearLabel: reportingDataset.financialYearLabel,
     previousFinancialYearId: options?.previousFinancialYearId,
-    previousFinancialYearLabel: undefined,
+    previousFinancialYearLabel,
     scope: options?.scope || 'CONSOLIDATED',
     unitId: options?.unitId,
     unitName: reportingDataset.unitName,

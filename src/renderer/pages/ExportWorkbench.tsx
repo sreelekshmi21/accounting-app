@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useReportingContext } from '../context/ReportingContext';
 import type {
   ExportFormat,
   ExportReportType,
@@ -34,9 +35,14 @@ export default function ExportWorkbench({
   onNavigateToReporting,
   initialReportType,
 }: ExportWorkbenchProps) {
+  const {
+    financialYearId: contextFyId,
+    previousFinancialYearId: contextPyId,
+  } = useReportingContext();
+
   // State: Selection & Scope
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
-  const [selectedFyId, setSelectedFyId] = useState<string>('');
+  const [selectedFyId, setSelectedFyId] = useState<string>(contextFyId || '');
   const [scope, setScope] = useState<'UNIT' | 'CONSOLIDATED'>('CONSOLIDATED');
   const [units, setUnits] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
@@ -112,6 +118,7 @@ export default function ExportWorkbench({
         scope,
         unitId: scope === 'UNIT' ? selectedUnitId : undefined,
         consolidationRunId: scope === 'CONSOLIDATED' ? selectedRunId : undefined,
+        previousFinancialYearId: contextPyId || undefined,
       });
 
       setPreviewBundle(result);
@@ -120,7 +127,7 @@ export default function ExportWorkbench({
     } finally {
       setLoading(false);
     }
-  }, [selectedFyId, scope, selectedUnitId, selectedRunId]);
+  }, [selectedFyId, contextPyId, scope, selectedUnitId, selectedRunId]);
 
   useEffect(() => {
     if (selectedFyId) {
@@ -141,6 +148,7 @@ export default function ExportWorkbench({
         scope,
         unitId: scope === 'UNIT' ? selectedUnitId : undefined,
         consolidationRunId: scope === 'CONSOLIDATED' ? selectedRunId : undefined,
+        previousFinancialYearId: contextPyId || undefined,
         format: targetFormat,
         reportType,
         allowDraftExport,

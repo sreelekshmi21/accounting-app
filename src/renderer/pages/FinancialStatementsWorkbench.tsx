@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useReportingContext } from '../context/ReportingContext';
 import type {
   FinancialStatementsData,
   GeneratedStatementLine,
@@ -28,9 +29,14 @@ export default function FinancialStatementsWorkbench({
   onNavigateToMapping,
   initialTab,
 }: FinancialStatementsWorkbenchProps) {
+  const {
+    financialYearId: contextFyId,
+    previousFinancialYearId: contextPyId,
+  } = useReportingContext();
+
   // State: Selection & Scope
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
-  const [selectedFyId, setSelectedFyId] = useState<string>('');
+  const [selectedFyId, setSelectedFyId] = useState<string>(contextFyId || '');
   const [scope, setScope] = useState<'UNIT' | 'CONSOLIDATED'>('CONSOLIDATED');
   const [units, setUnits] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
@@ -104,6 +110,7 @@ export default function FinancialStatementsWorkbench({
         scope,
         unitId: scope === 'UNIT' ? selectedUnitId : undefined,
         consolidationRunId: scope === 'CONSOLIDATED' ? selectedRunId : undefined,
+        previousFinancialYearId: contextPyId || undefined,
       });
 
       setStatementData(result);
@@ -112,7 +119,7 @@ export default function FinancialStatementsWorkbench({
     } finally {
       setLoading(false);
     }
-  }, [selectedFyId, scope, selectedUnitId, selectedRunId]);
+  }, [selectedFyId, contextPyId, scope, selectedUnitId, selectedRunId]);
 
   useEffect(() => {
     if (selectedFyId) {

@@ -152,6 +152,7 @@ export function generateNotesData(
     unitId?: string;
     consolidationRunId?: string;
     scope?: 'ENTITY' | 'UNIT' | 'CONSOLIDATED';
+    previousFinancialYearId?: string;
   } = {}
 ): NotesDatasetResult {
   // 1. Generate Phase 10 authoritative reporting dataset
@@ -159,6 +160,7 @@ export function generateNotesData(
     unitId: options.unitId,
     consolidationRunId: options.consolidationRunId,
     scope: options.scope === 'CONSOLIDATED' ? 'CONSOLIDATED' : 'UNIT',
+    previousFinancialYearId: options.previousFinancialYearId,
   });
 
   const hasPY = p10Result.subScheduleRows.some(r => (r.pyDebit || 0) > 0 || (r.pyCredit || 0) > 0);

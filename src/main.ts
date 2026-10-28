@@ -129,6 +129,9 @@ import {
   // Unit Management (Minimal)
   getUnits,
   createUnit,
+  // Unified Financial Year Configuration
+  getFinancialYearConfig,
+  setFinancialYearConfig,
 } from './database';
 import { runMappingModelTests } from './test-mapping-model';
 import { runConsolidationReadinessTests } from './test-consolidation-readiness';
@@ -305,17 +308,21 @@ async function resolveImporterCommand(filePath: string): Promise<ImporterCommand
     }
   }
 
-  // 2. Development standalone executable (python/dist/tally_import.exe)
+  // 2. Development: prefer live script if available so engine changes take effect immediately
+  const devScriptPath = path.join(app.getAppPath(), 'python', 'tally_import.py');
+  if (fs.existsSync(devScriptPath)) {
+    try {
+      const pythonExe = await findPythonExecutable();
+      return { command: pythonExe, args: [devScriptPath, filePath] };
+    } catch {
+      // Fallback to standalone binary if Python executable search fails
+    }
+  }
+
+  // 3. Development standalone executable fallback (python/dist/tally_import.exe)
   const devExePath = path.join(app.getAppPath(), 'python', 'dist', 'tally_import.exe');
   if (fs.existsSync(devExePath)) {
     return { command: devExePath, args: [filePath] };
-  }
-
-  // 3. Fallback to development script via system Python
-  const devScriptPath = path.join(app.getAppPath(), 'python', 'tally_import.py');
-  if (fs.existsSync(devScriptPath)) {
-    const pythonExe = await findPythonExecutable();
-    return { command: pythonExe, args: [devScriptPath, filePath] };
   }
 
   throw new Error(
@@ -433,9 +440,9 @@ ipcMain.handle(
   },
 );
 
-/** Saves imported trial balance into SQLite (Phase 4). Accepts optional unitId. */
-ipcMain.handle('trialBalance:save', async (_event, importResult, unitId?: string) => {
-  return saveTrialBalance(importResult, unitId);
+/** Saves imported trial balance into SQLite (Phase 4). Accepts optional unitId and financialYear. */
+ipcMain.handle('trialBalance:save', async (_event, importResult, unitId?: string, financialYear?: string) => {
+  return saveTrialBalance(importResult, unitId, financialYear);
 });
 
 /** Retrieves list of saved import batches (Phase 4). */
@@ -1051,6 +1058,17 @@ ipcMain.handle('dashboard:runDrilldownTests', async () => {
 /** Runs Phase 15.10 Report Catalogue automated verification tests. */
 ipcMain.handle('dashboard:runReportCatalogueTests', async () => {
   return runReportCatalogueTests();
+});
+
+// ── Unified Financial Year Configuration IPC Handlers ───────────────────────
+/** Fetches the configured CY/PY selection for an entity. */
+ipcMain.handle('appConfig:getFinancialYearConfig', async (_event, entityId?: string) => {
+  return getFinancialYearConfig(entityId);
+});
+
+/** Persists the configured CY/PY selection for an entity. */
+ipcMain.handle('appConfig:setFinancialYearConfig', async (_event, currentFinancialYearId: string, previousFinancialYearId?: string | null, entityId?: string) => {
+  return setFinancialYearConfig(currentFinancialYearId, previousFinancialYearId, entityId);
 });
 
 

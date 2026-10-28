@@ -10,7 +10,7 @@ export default function DashboardHeader({
   activeTabTitle = 'Financial Dashboard',
   subtitle = 'Centralized financial reporting, statements & multi-unit intelligence',
 }: DashboardHeaderProps) {
-  const { financialYearLabel, scope, unitName } = useReportingContext();
+  const { financialYearLabel, previousFinancialYearLabel, scope, unitName } = useReportingContext();
 
   return (
     <div className="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
@@ -30,10 +30,22 @@ export default function DashboardHeader({
 
       {/* Context Badge Group */}
       <div className="flex items-center gap-2">
-        <div className="bg-slate-800/80 border border-slate-700/60 rounded-lg px-3 py-1 text-xs flex items-center gap-2">
-          <span className="text-slate-400 font-medium">FY:</span>
+        <div className="bg-slate-800/80 border border-teal-700/60 rounded-lg px-3 py-1 text-xs flex items-center gap-2">
+          <span className="text-teal-400 font-semibold">CY:</span>
           <span className="text-white font-bold">{financialYearLabel || '—'}</span>
         </div>
+
+        {previousFinancialYearLabel ? (
+          <div className="bg-slate-800/80 border border-indigo-700/60 rounded-lg px-3 py-1 text-xs flex items-center gap-2">
+            <span className="text-indigo-400 font-semibold">PY:</span>
+            <span className="text-white font-bold">{previousFinancialYearLabel}</span>
+          </div>
+        ) : (
+          <div className="bg-slate-800/80 border border-slate-700/60 rounded-lg px-3 py-1 text-xs flex items-center gap-2 text-slate-500">
+            <span>PY:</span>
+            <span>None</span>
+          </div>
+        )}
 
         <div className="bg-slate-800/80 border border-slate-700/60 rounded-lg px-3 py-1 text-xs flex items-center gap-2">
           <span className="text-slate-400 font-medium">Scope:</span>

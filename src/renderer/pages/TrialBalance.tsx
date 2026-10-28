@@ -51,6 +51,9 @@ export default function TrialBalance({
     const [isCreatingUnit, setIsCreatingUnit] = useState(false);
     const [unitError, setUnitError] = useState<string | null>(null);
 
+    // Financial Year confirmation state
+    const [selectedFy, setSelectedFy] = useState<string>('');
+
     const metadata = importResult?.import_metadata;
     const summary = importResult?.summary;
     const validation = importResult?.validation;
@@ -63,17 +66,24 @@ export default function TrialBalance({
         loadUnits();
     }, []);
 
-    // Check duplicate status whenever importResult changes
+    // Sync financial year whenever importResult changes
     useEffect(() => {
-        if (metadata?.file_path && metadata?.financial_year) {
-            window.electronAPI.checkDuplicate(metadata.file_path, metadata.financial_year)
+        const fy = importResult?.import_metadata?.financial_year || '';
+        setSelectedFy(fy);
+    }, [importResult]);
+
+    // Check duplicate status whenever importResult or selected financial year changes
+    useEffect(() => {
+        const fyToCheck = selectedFy || metadata?.financial_year;
+        if (metadata?.file_path && fyToCheck) {
+            window.electronAPI.checkDuplicate(metadata.file_path, fyToCheck)
                 .then((res) => setIsDuplicate(res.duplicate))
                 .catch(() => setIsDuplicate(false));
         } else {
             setIsDuplicate(false);
         }
         setSaveMessage(null);
-    }, [importResult]);
+    }, [importResult, selectedFy]);
 
     const loadBatchesList = async () => {
         try {
@@ -166,17 +176,30 @@ export default function TrialBalance({
             return;
         }
 
+        // Require financial year confirmation/selection
+        const fyToSave = (selectedFy || metadata?.financial_year || '').trim();
+        if (!fyToSave) {
+            setSaveMessage({
+                type: 'error',
+                text: 'Financial Year is required. Please select or confirm the Financial Year before saving.',
+            });
+            return;
+        }
+
         setIsSaving(true);
         setSaveMessage(null);
 
         try {
             const unitToSave = selectedUnitId || undefined;
-            const res = await window.electronAPI.saveTrialBalance(importResult, unitToSave);
+            const res = await window.electronAPI.saveTrialBalance(importResult, unitToSave, fyToSave);
             if (res.success && res.importBatchId) {
+                if (importResult.import_metadata) {
+                    importResult.import_metadata.financial_year = fyToSave;
+                }
                 const unitName = units.find(u => u.id === (unitToSave || 'default-unit'))?.unitName || 'Default Unit';
                 setSaveMessage({
                     type: 'success',
-                    text: `Saved successfully to SQLite database! (Unit: ${unitName})`,
+                    text: `Saved successfully to SQLite database! (Unit: ${unitName}, FY: ${fyToSave})`,
                     batchId: res.importBatchId,
                 });
                 setIsDuplicate(true);
@@ -592,9 +615,13 @@ export default function TrialBalance({
                     <h1 className="dashboard-title">Trial Balance</h1>
                     <p className="dashboard-description">
                         {metadata?.file_name}
-                        {metadata?.financial_year && (
+                        {(selectedFy || metadata?.financial_year) ? (
                             <span className="tb-fy-badge">
-                                FY {metadata.financial_year}
+                                FY {selectedFy || metadata?.financial_year}
+                            </span>
+                        ) : (
+                            <span className="tb-fy-badge" style={{ backgroundColor: '#ef4444', color: '#fff' }}>
+                                FY Not Confirmed
                             </span>
                         )}
                         {isDuplicate && (
@@ -606,6 +633,30 @@ export default function TrialBalance({
                 </div>
 
                 <div className="tb-header-actions">
+                    {/* Financial Year Selector */}
+                    <div className="unit-selector-container">
+                        <label className="unit-selector-label">FY:</label>
+                        <select
+                            className="unit-selector-dropdown"
+                            value={selectedFy}
+                            onChange={(e) => setSelectedFy(e.target.value)}
+                        >
+                            {!selectedFy && <option value="">— Select FY —</option>}
+                            {Array.from(new Set([
+                                '2026-27',
+                                '2025-26',
+                                '2024-25',
+                                '2027-28',
+                                ...(metadata?.fy_candidates || []),
+                                ...(selectedFy ? [selectedFy] : []),
+                            ])).sort().reverse().map((fy) => (
+                                <option key={fy} value={fy}>
+                                    FY {fy}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
                     {/* Unit Selector */}
                     <div className="unit-selector-container">
                         <label className="unit-selector-label">Unit:</label>
@@ -664,7 +715,7 @@ export default function TrialBalance({
                     <button
                         className={`save-db-button ${isDuplicate ? 'button-saved' : 'button-save'}`}
                         onClick={handleSaveToDatabase}
-                        disabled={isSaving || (units.length > 1 && !selectedUnitId)}
+                        disabled={isSaving || (units.length > 1 && !selectedUnitId) || !selectedFy}
                     >
                         {isSaving ? '⏳ Saving…' : isDuplicate ? '💾 Re-save to DB' : '💾 Save to Database'}
                     </button>
@@ -678,6 +729,24 @@ export default function TrialBalance({
                     </button>
                 </div>
             </div>
+
+            {/* Conflict or Missing FY Banners */}
+            {metadata?.fy_conflict && (
+                <div className="warning-banner" style={{ margin: '16px 0 0 0', display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 16px', borderRadius: '8px', backgroundColor: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
+                    <span style={{ fontSize: '18px' }}>⚠</span>
+                    <span>
+                        <strong>Conflicting Financial Years Detected:</strong> File sources contain multiple years ({metadata.fy_candidates?.join(', ')}). Please verify and select the correct Financial Year in the <code>FY</code> dropdown above before saving.
+                    </span>
+                </div>
+            )}
+            {!selectedFy && !metadata?.fy_conflict && (
+                <div className="warning-banner" style={{ margin: '16px 0 0 0', display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 16px', borderRadius: '8px', backgroundColor: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
+                    <span style={{ fontSize: '18px' }}>⚠</span>
+                    <span>
+                        <strong>Financial Year Confirmation Required:</strong> The financial year could not be determined automatically from the file. Please select the target Financial Year in the <code>FY</code> dropdown above before saving.
+                    </span>
+                </div>
+            )}
 
             {/* Save Status Banner */}
             {saveMessage && (

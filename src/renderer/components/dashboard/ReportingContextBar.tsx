@@ -9,6 +9,9 @@ export default function ReportingContextBar() {
     financialYears,
     financialYearId,
     setFinancialYearId,
+    previousFinancialYearId,
+    setPreviousFinancialYearId,
+    comparativeWarning,
     scope,
     setScope,
     units,
@@ -30,6 +33,9 @@ export default function ReportingContextBar() {
           financialYears={financialYears}
           selectedFyId={financialYearId}
           onSelectFyId={setFinancialYearId}
+          selectedPyId={previousFinancialYearId}
+          onSelectPyId={setPreviousFinancialYearId}
+          comparativeWarning={comparativeWarning}
           disabled={isLoading}
         />
 

@@ -27,8 +27,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * Saves an imported Trial Balance into SQLite (Phase 4).
    * @param unitId — ID of the unit this Trial Balance belongs to.
    */
-  saveTrialBalance: (importResult: TrialBalanceImportResult, unitId?: string) =>
-    ipcRenderer.invoke('trialBalance:save', importResult, unitId),
+  saveTrialBalance: (importResult: TrialBalanceImportResult, unitId?: string, financialYear?: string) =>
+    ipcRenderer.invoke('trialBalance:save', importResult, unitId, financialYear),
 
   /**
    * Lists all saved import batches from SQLite.
@@ -637,6 +637,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Runs Phase 15.10 Report Catalogue automated verification tests. */
   runReportCatalogueTests: () =>
     ipcRenderer.invoke('dashboard:runReportCatalogueTests'),
+
+  // ── Unified Financial Year Configuration IPC ───────────────────────
+  /** Fetches the persisted CY/PY financial year configuration for an entity. */
+  getFinancialYearConfig: (entityId?: string) =>
+    ipcRenderer.invoke('appConfig:getFinancialYearConfig', entityId),
+
+  /** Persists the CY/PY financial year configuration for an entity. */
+  setFinancialYearConfig: (
+    currentFinancialYearId: string,
+    previousFinancialYearId?: string | null,
+    entityId?: string,
+  ) =>
+    ipcRenderer.invoke(
+      'appConfig:setFinancialYearConfig',
+      currentFinancialYearId,
+      previousFinancialYearId,
+      entityId,
+    ),
 });
 
 

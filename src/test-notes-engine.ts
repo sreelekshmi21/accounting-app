@@ -328,9 +328,18 @@ function runAllTests() {
   console.log(`Phase 11 Results: ${passed} / ${passed + failed} passed.`);
   console.log(`========================================\n`);
 
-  if (failed > 0) {
+  return { allPassed: failed === 0, totalTests: passed + failed, passedTests: passed };
+}
+
+export function runNotesEngineTests(): { allPassed: boolean; totalTests: number; passedTests: number } {
+  passed = 0;
+  failed = 0;
+  return runAllTests();
+}
+
+if (require.main === module) {
+  const r = runNotesEngineTests();
+  if (!r.allPassed) {
     process.exit(1);
   }
 }
-
-runAllTests();

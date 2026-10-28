@@ -27,6 +27,8 @@ export default function ComparativeReportingView({
   const {
     financialYearId,
     financialYearLabel,
+    previousFinancialYearId,
+    previousFinancialYearLabel,
     scope,
     unitId,
     unitName,
@@ -73,6 +75,7 @@ export default function ComparativeReportingView({
           scope,
           unitId: scope === 'UNIT' ? unitId : undefined,
           consolidationRunId: scope === 'CONSOLIDATED' ? consolidationRunId : undefined,
+          previousFinancialYearId: previousFinancialYearId || undefined,
         });
         setComparativeData(res);
       }
@@ -82,7 +85,7 @@ export default function ComparativeReportingView({
     } finally {
       setLoading(false);
     }
-  }, [financialYearId, scope, unitId, consolidationRunId]);
+  }, [financialYearId, previousFinancialYearId, scope, unitId, consolidationRunId]);
 
   useEffect(() => {
     fetchComparativeData();

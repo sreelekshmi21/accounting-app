@@ -46,6 +46,8 @@ export default function BalanceSheetDashboard({
   const {
     financialYearId,
     financialYearLabel,
+    previousFinancialYearId,
+    previousFinancialYearLabel,
     scope,
     unitId,
     unitName,
@@ -102,6 +104,7 @@ export default function BalanceSheetDashboard({
           scope,
           unitId: scope === 'UNIT' ? unitId : undefined,
           consolidationRunId: scope === 'CONSOLIDATED' ? consolidationRunId : undefined,
+          previousFinancialYearId: previousFinancialYearId || undefined,
         });
         setStatementData(res);
       } else if (window.electronAPI?.getFinancialStatementsData) {
@@ -110,6 +113,7 @@ export default function BalanceSheetDashboard({
           scope,
           unitId: scope === 'UNIT' ? unitId : undefined,
           consolidationRunId: scope === 'CONSOLIDATED' ? consolidationRunId : undefined,
+          previousFinancialYearId: previousFinancialYearId || undefined,
         });
         const bs = fs.balanceSheet;
         setStatementData({
@@ -152,7 +156,7 @@ export default function BalanceSheetDashboard({
     } finally {
       setLoading(false);
     }
-  }, [financialYearId, scope, unitId, consolidationRunId, unitName, entityName]);
+  }, [financialYearId, previousFinancialYearId, scope, unitId, consolidationRunId, unitName, entityName]);
 
   useEffect(() => {
     fetchStatement();

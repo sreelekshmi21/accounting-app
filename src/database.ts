@@ -755,6 +755,16 @@ export function initDatabase(): Database.Database {
       FOREIGN KEY (consolidation_run_id) REFERENCES ConsolidationRun(id)          ON DELETE CASCADE,
       FOREIGN KEY (elimination_id)       REFERENCES ConsolidationElimination(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS EntityFinancialYearConfig (
+      entity_id                  TEXT PRIMARY KEY,
+      current_financial_year_id  TEXT NOT NULL,
+      previous_financial_year_id TEXT,
+      updated_at                 TEXT NOT NULL,
+      FOREIGN KEY (entity_id) REFERENCES Entity(id) ON DELETE CASCADE,
+      FOREIGN KEY (current_financial_year_id) REFERENCES FinancialYear(id) ON DELETE CASCADE,
+      FOREIGN KEY (previous_financial_year_id) REFERENCES FinancialYear(id) ON DELETE SET NULL
+    );
   `);
 
   // Phase 5, 6, 7, 8, 9 indexes
@@ -1118,11 +1128,27 @@ export function checkDuplicate(filePath: string, financialYear: string): { dupli
 }
 
 /**
- * Robustly derive the standard Financial Year label (e.g. '2024-25')
- * from import metadata, prioritizing the reporting start date.
+ * Robustly derive the standard Financial Year label (e.g. '2024-25', '2026-27')
+ * from import metadata or explicit user confirmation, prioritizing explicit dates.
+ * Returns empty string if the year cannot be reliably determined.
+ * Never silently defaults to a fixed fallback year.
  */
-export function deriveFinancialYearLabel(metadata: ImportMetadata): string {
-  // Priority 1: Use fy_start date if available (e.g. "2024-04-01")
+export function deriveFinancialYearLabel(metadata: ImportMetadata, confirmedYear?: string): string {
+  // Priority 0: Explicit confirmed / override year from user
+  if (confirmedYear && confirmedYear.trim()) {
+    const trimmed = confirmedYear.trim();
+    const match = trimmed.match(/^(\d{2,4})[-/](\d{2,4})$/);
+    if (match) {
+      let startYear = parseInt(match[1], 10);
+      const endPart = match[2];
+      if (startYear < 100) startYear += 2000;
+      const endYear = endPart.length === 2 ? endPart : endPart.slice(2);
+      return `${startYear}-${endYear}`;
+    }
+    return trimmed;
+  }
+
+  // Priority 1: Use fy_start date if available (e.g. "2026-04-01")
   if (metadata.fy_start) {
     const match = metadata.fy_start.match(/^(\d{4})/);
     if (match) {
@@ -1131,32 +1157,53 @@ export function deriveFinancialYearLabel(metadata: ImportMetadata): string {
     }
   }
 
-  // Priority 2: Use the financial_year string from the import engine
+  // Priority 2: Use the financial_year string from the import engine (e.g. "2026-27" or "26-27")
   if (metadata.financial_year && metadata.financial_year.trim()) {
     const fy = metadata.financial_year.trim();
-    // Normalize "2024-2025" or "2024-25"
-    const match = fy.match(/^(\d{4})-(\d{2}|\d{4})$/);
+    // Normalize "2026-2027", "2026-27", or "26-27"
+    const match = fy.match(/^(\d{2,4})[-/](\d{2,4})$/);
     if (match) {
-      const startYear = parseInt(match[1], 10);
+      let startYear = parseInt(match[1], 10);
       const endPart = match[2];
+      if (startYear < 100) startYear += 2000;
       const endYear = endPart.length === 2 ? endPart : endPart.slice(2);
       return `${startYear}-${endYear}`;
     }
     return fy;
   }
 
-  // Fallback
-  return '2025-26';
+  // Priority 3: Check file_name if present (e.g. "SA Andarkottaram 26-27.xlsx")
+  if (metadata.file_name) {
+    const fnMatch = metadata.file_name.match(/(?:FY\s*)?(\d{2,4})[-/](\d{2,4})/i);
+    if (fnMatch) {
+      let startYear = parseInt(fnMatch[1], 10);
+      const endPart = fnMatch[2];
+      if (startYear < 100) startYear += 2000;
+      const endYear = endPart.length === 2 ? endPart : endPart.slice(2);
+      const endYearFull = parseInt(String(startYear).slice(0, 2) + endYear, 10);
+      if (endYearFull === startYear + 1) {
+        return `${startYear}-${endYear}`;
+      }
+    }
+  }
+
+  // No unsafe fallback — return empty string so caller can require user confirmation
+  return '';
 }
 
 /**
  * Save an imported Trial Balance result into SQLite inside a single transaction.
  *
- * @param importResult  — The canonical import result from the Python engine.
- * @param unitId        — (Optional) ID of the Unit this Trial Balance belongs to.
- *                         Defaults to DEFAULT_UNIT_ID for backward compatibility.
+ * @param importResult           — The canonical import result from the Python engine.
+ * @param unitId                 — (Optional) ID of the Unit this Trial Balance belongs to.
+ *                                  Defaults to DEFAULT_UNIT_ID for backward compatibility.
+ * @param confirmedFinancialYear — (Optional) Explicit confirmed Financial Year (e.g. '2026-27').
  */
-export function saveTrialBalance(importResult: TrialBalanceImportResult, unitId?: string): SaveResult {
+export function saveTrialBalance(
+  importResult: TrialBalanceImportResult,
+  unitId?: string,
+  confirmedFinancialYear?: string,
+): SaveResult {
   const database = getDatabase();
 
   if (!importResult.success || !importResult.import_metadata || !importResult.summary) {
@@ -1165,7 +1212,18 @@ export function saveTrialBalance(importResult: TrialBalanceImportResult, unitId?
 
   const metadata = importResult.import_metadata;
   const summary = importResult.summary;
-  const yearLabel = deriveFinancialYearLabel(metadata);
+  const yearLabel = deriveFinancialYearLabel(metadata, confirmedFinancialYear);
+
+  if (!yearLabel) {
+    return {
+      success: false,
+      error: 'Financial year could not be determined. Please confirm or select a valid Financial Year before saving.',
+    };
+  }
+
+  // Ensure metadata reflects the confirmed financial year
+  metadata.financial_year = yearLabel;
+
   const fileHash = calculateFileHash(metadata.file_path);
 
   // Resolve the target Unit ID — use provided unitId, or fall back to default
@@ -4247,6 +4305,7 @@ export function getNotesDataFromDb(
     scope?: 'UNIT' | 'CONSOLIDATED';
     unitId?: string;
     consolidationRunId?: string;
+    previousFinancialYearId?: string;
   },
 ): NotesDatasetResult {
   const database = getDatabase();
@@ -4361,6 +4420,7 @@ export function getDashboardOverviewFromDb(
     scope?: ReportingScope;
     unitId?: string;
     consolidationRunId?: string;
+    previousFinancialYearId?: string;
   },
 ): DashboardOverviewData {
   const database = getDatabase();
@@ -4559,6 +4619,71 @@ export function runDrilldownTestsFromDb(): {
   const database = getDatabase();
   return runDrilldownEngineTests(database);
 }
+
+// ── Unified Financial Year Configuration (CY / PY) ──────────────────────────
+
+export interface EntityFinancialYearConfigRecord {
+  entityId: string;
+  currentFinancialYearId: string;
+  previousFinancialYearId: string | null;
+  updatedAt: string;
+}
+
+export function getFinancialYearConfig(
+  entityId = DEFAULT_ENTITY_ID,
+  customDb?: Database.Database,
+): EntityFinancialYearConfigRecord | null {
+  const database = customDb || getDatabase();
+  try {
+    const row = database.prepare(`
+      SELECT entity_id, current_financial_year_id, previous_financial_year_id, updated_at
+      FROM EntityFinancialYearConfig
+      WHERE entity_id = ?
+    `).get(entityId) as { entity_id: string; current_financial_year_id: string; previous_financial_year_id: string | null; updated_at: string } | undefined;
+
+    if (row) {
+      return {
+        entityId: row.entity_id,
+        currentFinancialYearId: row.current_financial_year_id,
+        previousFinancialYearId: row.previous_financial_year_id,
+        updatedAt: row.updated_at,
+      };
+    }
+  } catch (err) {
+    console.warn('[Database] Failed to get EntityFinancialYearConfig:', err);
+  }
+  return null;
+}
+
+export function setFinancialYearConfig(
+  currentFinancialYearId: string,
+  previousFinancialYearId?: string | null,
+  entityId = DEFAULT_ENTITY_ID,
+  customDb?: Database.Database,
+): EntityFinancialYearConfigRecord {
+  const database = customDb || getDatabase();
+  const now = new Date().toISOString();
+  const pyId = previousFinancialYearId && previousFinancialYearId.trim() !== '' && previousFinancialYearId !== 'NONE'
+    ? previousFinancialYearId.trim()
+    : null;
+
+  database.prepare(`
+    INSERT INTO EntityFinancialYearConfig (entity_id, current_financial_year_id, previous_financial_year_id, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(entity_id) DO UPDATE SET
+      current_financial_year_id = excluded.current_financial_year_id,
+      previous_financial_year_id = excluded.previous_financial_year_id,
+      updated_at = excluded.updated_at
+  `).run(entityId, currentFinancialYearId, pyId, now);
+
+  return {
+    entityId,
+    currentFinancialYearId,
+    previousFinancialYearId: pyId,
+    updatedAt: now,
+  };
+}
+
 
 
 

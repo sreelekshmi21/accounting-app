@@ -97,16 +97,18 @@ COLUMN_PATTERNS: Dict[str, List[str]] = {
 
 # Financial year date patterns
 FY_PATTERNS = [
-    # "1-Apr-2024 to 31-Mar-2025" or "01-04-2024 to 31-03-2025"
-    r"(\d{1,2}[-/]\w{3,9}[-/]\d{4})\s*to\s*(\d{1,2}[-/]\w{3,9}[-/]\d{4})",
-    # "1/4/25 to 31/3/26" — numeric date with 2-digit year
-    r"(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\s*to\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
-    # "2024-25" or "2024-2025"
-    r"(\d{4})[-/](\d{2,4})",
-    # "FY 2024-25"
-    r"(?:F\.?Y\.?\s*:?\s*)(\d{4})[-/](\d{2,4})",
-    # "April 2024 to March 2025"
-    r"(\w+\s+\d{4})\s*to\s*(\w+\s+\d{4})",
+    # Textual month date range: "1-Apr-26 to 31-Mar-27", "01-Apr-2025 to 31-Mar-2026", "1-Apr-2024 to 31-Mar-2025"
+    r"(\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4})\s+(?:to|-)\s+(\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4})",
+    # Numeric date range: "1/4/25 to 31/3/26", "1/4/2025 to 31/3/2026", "01-04-2024 to 31-03-2025"
+    r"(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+(?:to|-)\s+(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})",
+    # Textual month and year: "April 2024 to March 2025"
+    r"([A-Za-z]{3,9}\s+\d{2,4})\s+(?:to|-)\s+([A-Za-z]{3,9}\s+\d{2,4})",
+    # "FY 2024-25", "F.Y. 26-27", "FY: 2026-27"
+    r"(?:F\.?Y\.?\s*:?\s*)(\d{2,4})\s*[-/]\s*(\d{2,4})",
+    # 4-digit start year shorthand: "2024-25" or "2024-2025"
+    r"\b(20\d{2})\s*[-/]\s*(\d{2,4})\b",
+    # 2-digit start year shorthand: "26-27", "25-26"
+    r"(?<![\d/.-])([2-9]\d)\s*[-/]\s*(\d{2})(?![\d/-]|\.\d)",
 ]
 
 
@@ -299,12 +301,34 @@ def detect_header_row(
 # ── Financial Year Detection ──────────────────────────────────────────────────
 
 
+def normalize_fy(start_year: int, end_year: int) -> Optional[Dict[str, str]]:
+    """Validate and normalize financial year to canonical YYYY-YY format (e.g. 2026-27)."""
+    if start_year < 100:
+        start_year += 2000
+    if end_year < 100:
+        end_year += 2000
+
+    if not (2000 <= start_year <= 2100 and 2000 <= end_year <= 2100):
+        return None
+    # In Indian FY (April-March), end_year must be start_year + 1
+    if end_year != start_year + 1:
+        return None
+
+    return {
+        "financial_year": f"{start_year}-{str(end_year)[-2:]}",
+        "fy_start": f"{start_year}-04-01",
+        "fy_end": f"{end_year}-03-31",
+    }
+
+
 def parse_fy_from_dates(start_str: str, end_str: str) -> Optional[Dict[str, str]]:
     """Try to parse start/end date strings into FY info."""
     date_formats = [
-        "%d-%b-%Y", "%d/%b/%Y", "%d-%m-%Y", "%d/%m/%Y",
-        "%d-%B-%Y", "%d/%B/%Y", "%B %Y", "%b %Y",
-        "%d-%m-%y", "%d/%m/%y",  # 2-digit year (Python strptime %y)
+        "%d-%b-%Y", "%d/%b/%Y", "%d-%b-%y", "%d/%b/%y",
+        "%d-%B-%Y", "%d/%B/%Y", "%d-%B-%y", "%d/%B/%y",
+        "%d-%m-%Y", "%d/%m/%Y", "%d-%m-%y", "%d/%m/%y",
+        "%d.%m.%Y", "%d.%m.%y",
+        "%B %Y", "%b %Y",
     ]
     start_date = None
     end_date = None
@@ -323,68 +347,150 @@ def parse_fy_from_dates(start_str: str, end_str: str) -> Optional[Dict[str, str]
         except ValueError:
             continue
 
-    if start_date and end_date:
-        return {
-            "financial_year": f"{start_date.year}-{end_date.year}",
-            "fy_start": start_date.strftime("%Y-%m-%d"),
-            "fy_end": end_date.strftime("%Y-%m-%d"),
-        }
+    if start_date and end_date and start_date < end_date:
+        res = normalize_fy(start_date.year, end_date.year)
+        if res:
+            res["fy_start"] = start_date.strftime("%Y-%m-%d")
+            res["fy_end"] = end_date.strftime("%Y-%m-%d")
+            return res
 
     return None
 
 
 def detect_financial_year(
-    df_raw: pd.DataFrame, sheet_name: str, header_row: int
-) -> Dict[str, Optional[str]]:
+    df_raw: pd.DataFrame,
+    sheet_name: str,
+    header_row: int,
+    file_name: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Extract financial year from:
-    1. Cells above the header row
+    1. Pre-header cells in the sheet
     2. Sheet name
-    3. Header row content
+    3. File name (if provided)
+
+    Prefers explicit date ranges over shorthand and detects conflicts between sources.
     """
-    result: Dict[str, Optional[str]] = {
+    exact_by_source: Dict[str, List[Dict[str, str]]] = {
+        "pre_header": [],
+        "sheet_name": [],
+        "file_name": [],
+    }
+    short_by_source: Dict[str, List[Dict[str, str]]] = {
+        "pre_header": [],
+        "sheet_name": [],
+        "file_name": [],
+    }
+
+    # Pre-compiled patterns for date range vs shorthand
+    date_range_pats = [
+        re.compile(r"(\b\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4})\s+(?:to|-)\s+(\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4}\b)", re.IGNORECASE),
+        re.compile(r"(\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+(?:to|-)\s+(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b)", re.IGNORECASE),
+        re.compile(r"(\b[A-Za-z]{3,9}\s+\d{2,4})\s+(?:to|-)\s+([A-Za-z]{3,9}\s+\d{2,4}\b)", re.IGNORECASE),
+    ]
+    shorthand_pats = [
+        re.compile(r"(?:F\.?Y\.?\s*:?\s*)(\d{2,4})\s*[-/]\s*(\d{2,4})", re.IGNORECASE),
+        re.compile(r"\b(20\d{2})\s*[-/]\s*(\d{2,4})\b"),
+        re.compile(r"(?<![\d/.-])([2-9]\d)\s*[-/]\s*(\d{2})(?![\d/-]|\.\d)"),
+    ]
+
+    def scan_text(text: str, source_key: str):
+        if not text or not isinstance(text, str):
+            return
+        t = text.strip()
+        if not t:
+            return
+
+        # 1. Exact date range
+        for pat in date_range_pats:
+            for m in pat.finditer(t):
+                fy_info = parse_fy_from_dates(m.group(1), m.group(2))
+                if fy_info and fy_info not in exact_by_source[source_key]:
+                    exact_by_source[source_key].append(fy_info)
+
+        # 2. Shorthand
+        for pat in shorthand_pats:
+            for m in pat.finditer(t):
+                try:
+                    sy, ey = int(m.group(1)), int(m.group(2))
+                    norm = normalize_fy(sy, ey)
+                    if norm and norm not in short_by_source[source_key]:
+                        short_by_source[source_key].append(norm)
+                except ValueError:
+                    pass
+
+    # Collect pre-header texts
+    for r in range(min(header_row, len(df_raw))):
+        for cell in df_raw.iloc[r].tolist():
+            if isinstance(cell, str) and cell.strip():
+                scan_text(cell, "pre_header")
+
+    # Collect sheet name
+    if sheet_name:
+        scan_text(sheet_name, "sheet_name")
+
+    # Collect file name
+    if file_name:
+        scan_text(file_name, "file_name")
+
+    # Combine exact findings
+    all_exact: List[Dict[str, str]] = []
+    for lst in exact_by_source.values():
+        for item in lst:
+            if item not in all_exact:
+                all_exact.append(item)
+
+    # Combine shorthand findings
+    all_short: List[Dict[str, str]] = []
+    for lst in short_by_source.values():
+        for item in lst:
+            if item not in all_short:
+                all_short.append(item)
+
+    all_labels = sorted(list({x["financial_year"] for x in all_exact + all_short}))
+
+    # Case 1: Multiple conflicting financial years found across sources
+    if len(all_labels) > 1:
+        return {
+            "financial_year": None,
+            "fy_start": None,
+            "fy_end": None,
+            "fy_conflict": True,
+            "fy_candidates": all_labels,
+        }
+
+    # Case 2: Exactly one financial year identified
+    if len(all_labels) == 1:
+        target_label = all_labels[0]
+        # Prefer exact date range if available
+        matched_exact = next((x for x in all_exact if x["financial_year"] == target_label), None)
+        if matched_exact:
+            return {
+                "financial_year": target_label,
+                "fy_start": matched_exact["fy_start"],
+                "fy_end": matched_exact["fy_end"],
+                "fy_conflict": False,
+                "fy_candidates": all_labels,
+            }
+        # Otherwise use shorthand
+        matched_short = next((x for x in all_short if x["financial_year"] == target_label), None)
+        if matched_short:
+            return {
+                "financial_year": target_label,
+                "fy_start": matched_short["fy_start"],
+                "fy_end": matched_short["fy_end"],
+                "fy_conflict": False,
+                "fy_candidates": all_labels,
+            }
+
+    # Case 3: No valid financial year detected
+    return {
         "financial_year": None,
         "fy_start": None,
         "fy_end": None,
+        "fy_conflict": False,
+        "fy_candidates": [],
     }
-
-    # Collect text from pre-header rows and sheet name
-    search_texts: List[str] = [sheet_name]
-    for row_idx in range(min(header_row, len(df_raw))):
-        for cell_val in df_raw.iloc[row_idx].tolist():
-            if isinstance(cell_val, str) and cell_val.strip():
-                search_texts.append(cell_val.strip())
-
-    for text in search_texts:
-        for pattern in FY_PATTERNS:
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                groups = match.groups()
-                if len(groups) == 2:
-                    # Try as date range first
-                    fy_info = parse_fy_from_dates(groups[0], groups[1])
-                    if fy_info:
-                        return fy_info
-
-                    # Try as year range (e.g., "2024-25" or "2024-2025")
-                    try:
-                        start_year = int(groups[0])
-                        end_part = groups[1]
-                        if len(end_part) == 2:
-                            end_year = int(str(start_year)[:2] + end_part)
-                        else:
-                            end_year = int(end_part)
-
-                        if 2000 <= start_year <= 2100 and start_year < end_year:
-                            return {
-                                "financial_year": f"{start_year}-{end_year}",
-                                "fy_start": f"{start_year}-04-01",
-                                "fy_end": f"{end_year}-03-31",
-                            }
-                    except (ValueError, IndexError):
-                        continue
-
-    return result
 
 
 # ── Group Hierarchy Detection ─────────────────────────────────────────────────
@@ -587,7 +693,12 @@ def import_trial_balance(file_path: str) -> Dict[str, Any]:
         }
 
     # ── 5. Detect financial year ──────────────────────────────────────────
-    fy_info = detect_financial_year(df_raw, sheet_name, header_row)
+    fy_info = detect_financial_year(
+        df_raw,
+        sheet_name,
+        header_row,
+        file_name=os.path.basename(file_path),
+    )
 
     # ── 6. Extract data below header ──────────────────────────────────────
     column_names = df_raw.iloc[header_row].tolist()
@@ -803,6 +914,19 @@ def import_trial_balance(file_path: str) -> Dict[str, Any]:
                 "message": f"Computed credit total ({total_credit:,.2f}) differs from Grand Total row ({grand_total_credit:,.2f}) by {diff_gt_credit:,.2f}",
             })
 
+    # Financial year validation warnings
+    if fy_info.get("fy_conflict"):
+        candidates_str = ", ".join(fy_info.get("fy_candidates", []))
+        warnings.append({
+            "type": "CONFLICTING_FINANCIAL_YEAR",
+            "message": f"Conflicting financial years detected across file sources: {candidates_str}. Please confirm the financial year before saving.",
+        })
+    elif not fy_info.get("financial_year"):
+        warnings.append({
+            "type": "UNDETECTED_FINANCIAL_YEAR",
+            "message": "Financial year could not be determined automatically from the file. Please select or confirm the financial year before saving.",
+        })
+
     # ── 14. Build result ──────────────────────────────────────────────────
     is_valid = len(errors) == 0
 
@@ -815,6 +939,8 @@ def import_trial_balance(file_path: str) -> Dict[str, Any]:
             "financial_year": fy_info.get("financial_year"),
             "fy_start": fy_info.get("fy_start"),
             "fy_end": fy_info.get("fy_end"),
+            "fy_conflict": bool(fy_info.get("fy_conflict", False)),
+            "fy_candidates": fy_info.get("fy_candidates", []),
             "import_timestamp": datetime.now().isoformat(),
             "detected_columns": detected_columns,
             "header_row": header_row + 1,  # 1-indexed for display

@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useReportingContext } from '../context/ReportingContext';
+import FinancialYearSelector from '../components/dashboard/FinancialYearSelector';
 import type {
   ClassificationData,
   ClassificationRow,
@@ -65,29 +67,53 @@ export default function ClassificationEngine({ onNavigateToWorkbench }: Classifi
   const [resetting, setResetting] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const {
+    financialYears: contextFYs,
+    financialYearId: contextCyId,
+    financialYearLabel: contextCyLabel,
+    setFinancialYearId,
+    previousFinancialYearId: contextPyId,
+    previousFinancialYearLabel: contextPyLabel,
+    setPreviousFinancialYearId,
+    comparativeWarning,
+  } = useReportingContext();
+
   // Pending changes (unsaved manual edits)
   const [pendingChanges, setPendingChanges] = useState<Map<string, ClassificationUpdateItem>>(new Map());
 
   // ── Determine CY and PY Financial Years ───────────────────────────────────
   const cyFY = useMemo(() => {
+    if (contextCyId && data?.financialYears) {
+      const match = data.financialYears.find(f => f.id === contextCyId);
+      if (match) return match;
+    }
+    if (contextCyId) {
+      return { id: contextCyId, yearLabel: contextCyLabel || 'Current Year', hasData: true, ledgerCount: 0 };
+    }
     if (!data || data.financialYears.length === 0) return null;
-    // CY is the most recent FY with data, or the first FY with data
     const withData = data.financialYears.filter(fy => fy.hasData);
     return withData.length > 0 ? withData[0] : data.financialYears[0];
-  }, [data]);
+  }, [data, contextCyId, contextCyLabel]);
 
   const pyFY = useMemo(() => {
+    if (contextPyId && data?.financialYears) {
+      const match = data.financialYears.find(f => f.id === contextPyId);
+      if (match) return match;
+    }
+    if (contextPyId) {
+      return { id: contextPyId, yearLabel: contextPyLabel || 'Previous Year', hasData: true, ledgerCount: 0 };
+    }
     if (!data || data.financialYears.length < 2) return null;
     const withData = data.financialYears.filter(fy => fy.hasData);
     return withData.length > 1 ? withData[1] : null;
-  }, [data]);
+  }, [data, contextPyId, contextPyLabel]);
 
   const activeFYId = useMemo(() => {
     if (activeTab === 'PY') return pyFY?.id || null;
     return cyFY?.id || data?.activeFinancialYearId || null;
   }, [activeTab, cyFY, pyFY, data]);
 
-  const pyAvailable = pyFY !== null && pyFY.hasData;
+  const pyAvailable = Boolean(pyFY && (pyFY.hasData ?? true));
 
   // ── Scope helpers ─────────────────────────────────────────────────────────
   const scopeUnitId = selectedUnitId === 'ALL' ? undefined : selectedUnitId;
@@ -376,19 +402,32 @@ export default function ClassificationEngine({ onNavigateToWorkbench }: Classifi
         </div>
       </div>
 
+      {/* Unified CY/PY Selectors */}
+      <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+        <FinancialYearSelector
+          financialYears={contextFYs.length > 0 ? contextFYs : (data?.financialYears.map(f => ({ id: f.id, label: f.yearLabel, hasData: Boolean(f.hasData), hasDataInScope: Boolean(f.hasData) })) || [])}
+          selectedFyId={contextCyId}
+          onSelectFyId={setFinancialYearId}
+          selectedPyId={contextPyId}
+          onSelectPyId={setPreviousFinancialYearId}
+          comparativeWarning={comparativeWarning}
+          disabled={loading}
+        />
+      </div>
+
       {/* CY / PY Tabs */}
       <div className="cls-tabs">
         <button
           className={`cls-tab ${activeTab === 'CY' ? 'cls-tab-active' : ''}`}
           onClick={() => setActiveTab('CY')}
         >
-          CY — {cyFY?.yearLabel || '2025-26'}
+          CY — {cyFY?.yearLabel || contextCyLabel || 'Current Year'}
         </button>
         <button
           className={`cls-tab ${activeTab === 'PY' ? 'cls-tab-active' : ''}`}
           onClick={() => setActiveTab('PY')}
         >
-          PY — {pyFY?.yearLabel || 'Previous Year'}
+          PY — {pyFY?.yearLabel || contextPyLabel || 'Previous Year'}
           {!pyAvailable && <span className="cls-tab-badge">N/A</span>}
         </button>
       </div>

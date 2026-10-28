@@ -41,6 +41,8 @@ export interface ImportMetadata {
   financial_year: string | null;
   fy_start?: string | null;
   fy_end?: string | null;
+  fy_conflict?: boolean;
+  fy_candidates?: string[];
   import_timestamp?: string;
   detected_columns?: Record<string, string>;
   header_row?: number;
@@ -428,8 +430,13 @@ export interface ElectronAPI {
   /**
    * Saves an imported Trial Balance result into SQLite (Phase 4).
    * @param unitId — ID of the unit this Trial Balance belongs to.
+   * @param financialYear — Explicit confirmed Financial Year label (e.g. '2026-27').
    */
-  saveTrialBalance: (importResult: TrialBalanceImportResult, unitId?: string) => Promise<SaveResult>;
+  saveTrialBalance: (
+    importResult: TrialBalanceImportResult,
+    unitId?: string,
+    financialYear?: string,
+  ) => Promise<SaveResult>;
 
   /**
    * Lists all saved import batches from SQLite.
@@ -880,6 +887,7 @@ export interface ElectronAPI {
       scope?: 'UNIT' | 'CONSOLIDATED';
       unitId?: string;
       consolidationRunId?: string;
+      previousFinancialYearId?: string;
     },
   ) => Promise<NotesDatasetResult>;
 
@@ -989,6 +997,7 @@ export interface ElectronAPI {
       scope?: 'CONSOLIDATED' | 'UNIT' | 'ENTITY';
       unitId?: string;
       consolidationRunId?: string;
+      previousFinancialYearId?: string;
     },
   ) => Promise<DashboardOverviewData>;
 
@@ -1158,6 +1167,17 @@ export interface ElectronAPI {
     passedTests: number;
     results: Array<{ name: string; passed: boolean; message: string }>;
   }>;
+
+  // ── Unified Financial Year Configuration IPC ───────────────────────
+  /** Fetches the persisted CY/PY financial year configuration for an entity. */
+  getFinancialYearConfig: (entityId?: string) => Promise<EntityFinancialYearConfigRecord | null>;
+
+  /** Persists the CY/PY financial year configuration for an entity. */
+  setFinancialYearConfig: (
+    currentFinancialYearId: string,
+    previousFinancialYearId?: string | null,
+    entityId?: string,
+  ) => Promise<EntityFinancialYearConfigRecord>;
 }
 
 // ── Phase 7: Regrouping Engine Types ──────────────────────────────────────────
@@ -2754,6 +2774,8 @@ export type ReportingScope = 'CONSOLIDATED' | 'UNIT' | 'ENTITY';
 export interface ReportingContextData {
   financialYearId: string;
   financialYearLabel: string;
+  previousFinancialYearId?: string;
+  previousFinancialYearLabel?: string;
   scope: ReportingScope;
   entityId: string;
   entityName: string;
@@ -2765,7 +2787,17 @@ export interface ReportingContextData {
 export interface DashboardFinancialYearOption {
   id: string;
   label: string;
+  startDate?: string | null;
+  endDate?: string | null;
   hasData: boolean;
+  hasDataInScope?: boolean;
+}
+
+export interface EntityFinancialYearConfigRecord {
+  entityId: string;
+  currentFinancialYearId: string;
+  previousFinancialYearId: string | null;
+  updatedAt: string;
 }
 
 export interface DashboardUnitOption {

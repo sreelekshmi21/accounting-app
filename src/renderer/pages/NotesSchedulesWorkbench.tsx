@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useReportingContext } from '../context/ReportingContext';
 import type {
   NotesDatasetResult,
   GeneratedNote,
@@ -26,9 +27,14 @@ export default function NotesSchedulesWorkbench({
   onNavigateToClassification,
   onNavigateToMapping,
 }: NotesSchedulesWorkbenchProps) {
+  const {
+    financialYearId: contextFyId,
+    previousFinancialYearId: contextPyId,
+  } = useReportingContext();
+
   // State: Selection & Scope
   const [financialYears, setFinancialYears] = useState<Array<{ id: string; label: string }>>([]);
-  const [selectedFyId, setSelectedFyId] = useState<string>('');
+  const [selectedFyId, setSelectedFyId] = useState<string>(contextFyId || '');
   const [scope, setScope] = useState<'UNIT' | 'CONSOLIDATED'>('UNIT');
   const [units, setUnits] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
@@ -91,6 +97,7 @@ export default function NotesSchedulesWorkbench({
         scope,
         unitId: scope === 'UNIT' ? (selectedUnitId || undefined) : undefined,
         consolidationRunId: scope === 'CONSOLIDATED' ? (selectedRunId || undefined) : undefined,
+        previousFinancialYearId: contextPyId || undefined,
       });
 
       setNotesData(result);
@@ -99,7 +106,7 @@ export default function NotesSchedulesWorkbench({
     } finally {
       setLoading(false);
     }
-  }, [selectedFyId, scope, selectedUnitId, selectedRunId]);
+  }, [selectedFyId, contextPyId, scope, selectedUnitId, selectedRunId]);
 
   useEffect(() => {
     fetchNotes();

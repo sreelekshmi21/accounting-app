@@ -606,9 +606,11 @@ export function generateReportingHierarchyData(
 
   // Resolve Previous FY if not provided
   let pyId = options?.previousFinancialYearId;
-  if (!pyId) {
+  if (pyId === undefined) {
     const pyRow = db.prepare('SELECT id, year_label FROM FinancialYear WHERE year_label < ? ORDER BY year_label DESC LIMIT 1').get(fyLabel) as { id: string } | undefined;
     pyId = pyRow?.id;
+  } else if (!pyId || pyId === 'NONE' || pyId === 'null') {
+    pyId = undefined;
   }
 
   // Resolve Unit Name

@@ -293,12 +293,12 @@ class TestTotalRowDetection:
 
 
 class TestFinancialYearDetection:
-    """Ensure both 2-digit-year numeric dates and existing 4-digit/month-name
-    formats are parsed correctly."""
+    """Ensure two-digit and four-digit years, textual months, numeric months,
+    shorthands, filenames, and conflict detection are parsed and normalized correctly."""
 
-    def _fy_from_rows(self, rows: List[List[Any]], header_row: int = 0) -> Dict:
+    def _fy_from_rows(self, rows: List[List[Any]], header_row: int = 0, sheet_name: str = "Sheet1", file_name: Optional[str] = None) -> Dict:
         df = _raw_df(rows)
-        return detect_financial_year(df, "Sheet1", header_row)
+        return detect_financial_year(df, sheet_name, header_row, file_name=file_name)
 
     def test_2digit_year_numeric(self):
         """1/4/25 to 31/3/26 → FY 2025-26"""
@@ -306,37 +306,35 @@ class TestFinancialYearDetection:
             [["Trial balance 1/4/25 to 31/3/26"]],
             header_row=1,
         )
-        assert fy["financial_year"] is not None
-        # Python %y interprets 25 as 2025, 26 as 2026
-        assert "2025" in fy["financial_year"]
-        assert "2026" in fy["financial_year"]
+        assert fy["financial_year"] == "2025-26"
+        assert fy["fy_start"] == "2025-04-01"
+        assert fy["fy_end"] == "2026-03-31"
 
     def test_4digit_year_numeric(self):
-        """01-04-2024 to 31-03-2025 → FY 2024-2025"""
+        """01-04-2024 to 31-03-2025 → FY 2024-25"""
         fy = self._fy_from_rows(
             [["Trial balance 01-04-2024 to 31-03-2025"]],
             header_row=1,
         )
-        assert fy["financial_year"] is not None
-        assert "2024" in fy["financial_year"]
-        assert "2025" in fy["financial_year"]
+        assert fy["financial_year"] == "2024-25"
+        assert fy["fy_start"] == "2024-04-01"
+        assert fy["fy_end"] == "2025-03-31"
 
     def test_month_name_format(self):
-        """1-Apr-2024 to 31-Mar-2025 → FY 2024-2025"""
+        """1-Apr-2024 to 31-Mar-2025 → FY 2024-25"""
         fy = self._fy_from_rows(
             [["1-Apr-2024 to 31-Mar-2025"]],
             header_row=1,
         )
-        assert fy["financial_year"] is not None
-        assert "2024" in fy["financial_year"]
-        assert "2025" in fy["financial_year"]
+        assert fy["financial_year"] == "2024-25"
+        assert fy["fy_start"] == "2024-04-01"
+        assert fy["fy_end"] == "2025-03-31"
 
     def test_fy_shorthand(self):
-        """2024-25 in sheet name or header → FY 2024-2025"""
+        """2024-25 in sheet name or header → FY 2024-25"""
         df = _raw_df([["Some header"]])
         fy = detect_financial_year(df, "Trial Balance 2024-25", header_row=0)
-        assert fy["financial_year"] is not None
-        assert "2024" in fy["financial_year"]
+        assert fy["financial_year"] == "2024-25"
 
     def test_existing_tally_format_preserved(self):
         """Full month-name date range with slash separators."""
@@ -344,8 +342,82 @@ class TestFinancialYearDetection:
             [["Trial balance 1/Apr/2024 to 31/Mar/2025"]],
             header_row=1,
         )
-        assert fy["financial_year"] is not None
-        assert "2024" in fy["financial_year"]
+        assert fy["financial_year"] == "2024-25"
+
+    def test_two_digit_textual_month_26_27(self):
+        """1-Apr-26 to 31-Mar-27 → FY 2026-27"""
+        fy = self._fy_from_rows([["1-Apr-26 to 31-Mar-27"]], header_row=1)
+        assert fy["financial_year"] == "2026-27"
+        assert fy["fy_start"] == "2026-04-01"
+        assert fy["fy_end"] == "2027-03-31"
+
+    def test_two_digit_padded_textual_month_26_27(self):
+        """01-Apr-26 to 31-Mar-27 → FY 2026-27"""
+        fy = self._fy_from_rows([["01-Apr-26 to 31-Mar-27"]], header_row=1)
+        assert fy["financial_year"] == "2026-27"
+        assert fy["fy_start"] == "2026-04-01"
+        assert fy["fy_end"] == "2027-03-31"
+
+    def test_four_digit_padded_textual_month_25_26(self):
+        """01-Apr-2025 to 31-Mar-2026 → FY 2025-26"""
+        fy = self._fy_from_rows([["01-Apr-2025 to 31-Mar-2026"]], header_row=1)
+        assert fy["financial_year"] == "2025-26"
+        assert fy["fy_start"] == "2025-04-01"
+        assert fy["fy_end"] == "2026-03-31"
+
+    def test_one_digit_day_two_digit_year_numeric(self):
+        """1/4/26 to 31/3/27 → FY 2026-27"""
+        fy = self._fy_from_rows([["1/4/26 to 31/3/27"]], header_row=1)
+        assert fy["financial_year"] == "2026-27"
+        assert fy["fy_start"] == "2026-04-01"
+        assert fy["fy_end"] == "2027-03-31"
+
+    def test_one_digit_day_four_digit_year_numeric(self):
+        """1/4/2025 to 31/3/2026 → FY 2025-26"""
+        fy = self._fy_from_rows([["1/4/2025 to 31/3/2026"]], header_row=1)
+        assert fy["financial_year"] == "2025-26"
+        assert fy["fy_start"] == "2025-04-01"
+        assert fy["fy_end"] == "2026-03-31"
+
+    def test_trial_balance_prefix_26_27(self):
+        """Trial Balance 26-27 → FY 2026-27"""
+        fy = self._fy_from_rows([["Trial Balance 26-27"]], header_row=1)
+        assert fy["financial_year"] == "2026-27"
+
+    def test_fy_prefix_2026_27(self):
+        """FY 2026-27 → FY 2026-27"""
+        fy = self._fy_from_rows([["FY 2026-27"]], header_row=1)
+        assert fy["financial_year"] == "2026-27"
+
+    def test_filename_detection(self):
+        """Filename detection e.g. SA Andarkottaram 26-27.xlsx"""
+        df = _raw_df([["Particulars", "DR", "CR"]])
+        fy = detect_financial_year(df, "Sheet1", header_row=0, file_name="SA Andarkottaram 26-27.xlsx")
+        assert fy["financial_year"] == "2026-27"
+
+    def test_invalid_range_negative(self):
+        """27-26 should be rejected (start > end)"""
+        fy = self._fy_from_rows([["Trial Balance 27-26"]], header_row=1)
+        assert fy["financial_year"] is None
+
+    def test_inverted_date_range_negative(self):
+        """1/4/26 to 31/3/25 should be rejected"""
+        fy = self._fy_from_rows([["1/4/26 to 31/3/25"]], header_row=1)
+        assert fy["financial_year"] is None
+
+    def test_multi_year_span_negative(self):
+        """1/4/2024 to 31/3/2026 spans 2 years, should be rejected"""
+        fy = self._fy_from_rows([["1/4/2024 to 31/3/2026"]], header_row=1)
+        assert fy["financial_year"] is None
+
+    def test_conflicting_sources_detection(self):
+        """Pre-header says 25-26 but filename says 26-27 → conflict flag"""
+        df = _raw_df([["1-Apr-25 to 31-Mar-26"], ["Particulars", "Debit", "Credit"]])
+        fy = detect_financial_year(df, "Sheet1", header_row=1, file_name="TB 26-27.xlsx")
+        assert fy["financial_year"] is None
+        assert fy["fy_conflict"] is True
+        assert "2025-26" in fy["fy_candidates"]
+        assert "2026-27" in fy["fy_candidates"]
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -433,8 +505,8 @@ class TestMaBakeryFullImport:
     def test_financial_year_detected(self):
         fy = self.result["import_metadata"]["financial_year"]
         assert fy is not None, "Financial year not detected"
-        assert "2025" in fy and "2026" in fy, (
-            f"Expected FY containing 2025 and 2026, got: {fy}"
+        assert fy == "2025-26", (
+            f"Expected FY 2025-26, got: {fy}"
         )
 
     def test_exact_ledger_count(self):
@@ -573,8 +645,7 @@ class TestExistingFormatCompatibility:
             assert result["success"] is True
             fy = result["import_metadata"]["financial_year"]
             assert fy is not None
-            assert "2024" in fy
-            assert "2025" in fy
+            assert fy == "2024-25"
         finally:
             os.unlink(path)
 
