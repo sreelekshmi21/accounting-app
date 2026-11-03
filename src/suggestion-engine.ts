@@ -688,7 +688,14 @@ const KEYWORD_RULES: KeywordRule[] = [
     reasonTemplate: (kw) => `Matched opening WIP stock keyword '${kw}' → Opening Stock WIP (Schedule 25)`,
   },
   {
-    keywords: ['opening stock - trading', 'opening stock - other'],
+    keywords: ['opening stock - trading'],
+    targetFSLICode: 'EXP_TRD_OP_STOCK',
+    targetFSLIName: 'Opening Stock — Trading Goods',
+    confidence: 0.95,
+    reasonTemplate: (kw) => `Matched opening stock trading keyword '${kw}' → Opening Stock Trading (Schedule 29)`,
+  },
+  {
+    keywords: ['opening stock - other'],
     targetFSLICode: 'EXP_CHG_INV_OP_OTH',
     targetFSLIName: 'Opening Stock — Other',
     confidence: 0.92,
@@ -713,7 +720,14 @@ const KEYWORD_RULES: KeywordRule[] = [
     reasonTemplate: (kw) => `Matched closing WIP stock keyword '${kw}' → Closing Stock WIP (Schedule 25)`,
   },
   {
-    keywords: ['closing stock - trading', 'closing stock - other'],
+    keywords: ['closing stock - trading'],
+    targetFSLICode: 'EXP_TRD_CL_STOCK',
+    targetFSLIName: 'Closing Stock — Trading Goods',
+    confidence: 0.95,
+    reasonTemplate: (kw) => `Matched closing stock trading keyword '${kw}' → Closing Stock Trading (Schedule 29)`,
+  },
+  {
+    keywords: ['closing stock - other'],
     targetFSLICode: 'EXP_CHG_INV_CL_OTH',
     targetFSLIName: 'Closing Stock — Other',
     confidence: 0.92,

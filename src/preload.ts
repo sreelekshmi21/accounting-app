@@ -64,7 +64,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listUnits: () => ipcRenderer.invoke('unit:list'),
 
   /** Creates a new unit under the default entity. */
-  createUnit: (unitName: string) => ipcRenderer.invoke('unit:create', unitName),
+  createUnit: (unitName: string, unitType?: string) => ipcRenderer.invoke('unit:create', unitName, unitType),
 
   // ── Phase 5 Step 1: Mapping Data Model ──────────────────────────────
 

@@ -19,23 +19,42 @@ export interface TradingCOGSResult {
 }
 
 export function calculateTradingCOGS(context: ScheduleCalculationContext): TradingCOGSResult {
+  // Helper to resolve closing stock for trading items:
+  // Primary source: N_29_CL_TRD (Credit nature line in Note 29)
+  // Secondary source: N_17_TRADE (Debit nature asset line in Note 17 Inventories)
+  const getClosingStock = (py: boolean = false): number => {
+    const balances = py ? context.pyNodeBalances : context.nodeBalances;
+    if (!balances) return 0;
+    const clNode = balances.get('N_29_CL_TRD');
+    if (clNode) {
+      const netCredit = clNode.credit - clNode.debit;
+      if (netCredit !== 0) return Math.abs(netCredit);
+      if (clNode.debit !== 0) return Math.abs(clNode.debit);
+    }
+    const tradeNode = balances.get('N_17_TRADE');
+    if (tradeNode) {
+      const netDebit = tradeNode.debit - tradeNode.credit;
+      if (netDebit !== 0) return Math.abs(netDebit);
+    }
+    return 0;
+  };
+
   const nodeOp = context.nodeBalances.get('N_29_OP_TRD');
   const nodePur = context.nodeBalances.get('N_29_PUR');
-  const nodeCl = context.nodeBalances.get('N_29_CL_TRD') || context.nodeBalances.get('N_17_TRADE');
 
   const pyNodeOp = context.pyNodeBalances?.get('N_29_OP_TRD');
   const pyNodePur = context.pyNodeBalances?.get('N_29_PUR');
-  const pyNodeCl = context.pyNodeBalances?.get('N_29_CL_TRD') || context.pyNodeBalances?.get('N_17_TRADE');
 
-  const op = nodeOp ? nodeOp.debit : (pyNodeCl ? pyNodeCl.debit : 0);
+  const pyCl = getClosingStock(true);
+  const cl = getClosingStock(false);
+
+  const op = nodeOp ? (nodeOp.debit - nodeOp.credit) : pyCl;
   const pur = nodePur ? (nodePur.debit - nodePur.credit) : (context.fsliBalances.get('EXP_PUR_STOCK')?.debit || 0);
-  const cl = nodeCl ? nodeCl.debit : 0;
 
   const cogs = op + pur - cl;
 
-  const pyOp = pyNodeOp ? pyNodeOp.debit : 0;
-  const pyPur = pyNodePur ? (pyNodePur.debit - pyNodePur.credit) : 0;
-  const pyCl = pyNodeCl ? pyNodeCl.debit : 0;
+  const pyOp = pyNodeOp ? (pyNodeOp.debit - pyNodeOp.credit) : 0;
+  const pyPur = pyNodePur ? (pyNodePur.debit - pyNodePur.credit) : (context.pyFsliBalances?.get('EXP_PUR_STOCK')?.debit || 0);
   const pyCogs = pyOp + pyPur - pyCl;
 
   return {

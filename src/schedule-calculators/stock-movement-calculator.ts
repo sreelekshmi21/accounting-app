@@ -26,32 +26,42 @@ export interface StockMovementResult {
 export function calculateStockMovement(context: ScheduleCalculationContext): StockMovementResult {
   // Source nodes for Closing Stock: N_25_CL_MFG, N_25_CL_WIP, N_25_CL_OTH
   // Source nodes for Opening Stock: N_25_OP_MFG, N_25_OP_WIP, N_25_OP_OTH
-  // Also cross-checks with Note 17 inventories (N_17_WIP, N_17_FG, N_17_OTH)
+  // Also cross-checks with Note 17 inventories (N_17_FG, N_17_RM, N_17_WIP, N_17_OTH)
   // Helper to get net balance according to node nature
-  const getClBalance = (clNodeCode: string, invNodeCode: string): number => {
+  const getClBalance = (clNodeCode: string, invNodeCodes: string | string[]): number => {
     const clNode = context.nodeBalances.get(clNodeCode);
     const netCl = clNode ? (clNode.credit - clNode.debit) : 0;
     if (netCl !== 0) return netCl;
-    const invNode = context.nodeBalances.get(invNodeCode);
-    return invNode ? (invNode.debit - invNode.credit) : 0;
+    const codes = Array.isArray(invNodeCodes) ? invNodeCodes : [invNodeCodes];
+    let totalInv = 0;
+    for (const code of codes) {
+      const invNode = context.nodeBalances.get(code);
+      if (invNode) totalInv += (invNode.debit - invNode.credit);
+    }
+    return totalInv;
   };
 
-  const getOpBalance = (opNodeCode: string, clNodeCode: string, invNodeCode: string): number => {
+  const getOpBalance = (opNodeCode: string, clNodeCode: string, invNodeCodes: string | string[]): number => {
     const opNode = context.nodeBalances.get(opNodeCode);
     const netOp = opNode ? (opNode.debit - opNode.credit) : 0;
     if (netOp !== 0) return netOp;
     const pyClNode = context.pyNodeBalances?.get(clNodeCode);
     const pyNetCl = pyClNode ? (pyClNode.credit - pyClNode.debit) : 0;
     if (pyNetCl !== 0) return pyNetCl;
-    const pyInvNode = context.pyNodeBalances?.get(invNodeCode);
-    return pyInvNode ? (pyInvNode.debit - pyInvNode.credit) : 0;
+    const codes = Array.isArray(invNodeCodes) ? invNodeCodes : [invNodeCodes];
+    let totalInv = 0;
+    for (const code of codes) {
+      const pyInvNode = context.pyNodeBalances?.get(code);
+      if (pyInvNode) totalInv += (pyInvNode.debit - pyInvNode.credit);
+    }
+    return totalInv;
   };
 
-  const clMfg = getClBalance('N_25_CL_MFG', 'N_17_FG');
+  const clMfg = getClBalance('N_25_CL_MFG', ['N_17_FG', 'N_17_RM']);
   const clWip = getClBalance('N_25_CL_WIP', 'N_17_WIP');
   const clOth = getClBalance('N_25_CL_OTH', 'N_17_OTH');
 
-  const opMfg = getOpBalance('N_25_OP_MFG', 'N_25_CL_MFG', 'N_17_FG');
+  const opMfg = getOpBalance('N_25_OP_MFG', 'N_25_CL_MFG', ['N_17_FG', 'N_17_RM']);
   const opWip = getOpBalance('N_25_OP_WIP', 'N_25_CL_WIP', 'N_17_WIP');
   const opOth = getOpBalance('N_25_OP_OTH', 'N_25_CL_OTH', 'N_17_OTH');
 

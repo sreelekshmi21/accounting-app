@@ -32,14 +32,25 @@ export function calculateMaterialConsumption(context: ScheduleCalculationContext
 
   const op = nodeOp ? nodeOp.debit : (pyNodeCl ? pyNodeCl.debit : 0);
   const pur = nodePur && (nodePur.debit - nodePur.credit) > 0 ? (nodePur.debit - nodePur.credit) : (context.fsliBalances.get('EXP_MAT_CONS')?.debit || 0);
-  const cl = nodeCl ? nodeCl.debit : 0;
 
-  const consumptions = op + pur - cl;
+  // If there is no Note 28 activity (no opening stock, no purchases, no explicit N_28_CL_RM),
+  // closing stock in N_17_RM must not generate phantom negative consumption.
+  const hasNote28Activity = (nodeOp !== null && nodeOp.debit > 0) ||
+                            (pur > 0) ||
+                            (context.nodeBalances.get('N_28_CL_RM')?.debit ?? 0) > 0;
+
+  const cl = hasNote28Activity && nodeCl ? nodeCl.debit : 0;
+  const consumptions = hasNote28Activity ? (op + pur - cl) : 0;
 
   const pyOp = pyNodeOp ? pyNodeOp.debit : 0;
-  const pyPur = pyNodePur ? (pyNodePur.debit - pyNodePur.credit) : 0;
-  const pyCl = pyNodeCl ? pyNodeCl.debit : 0;
-  const pyConsumptions = pyOp + pyPur - pyCl;
+  const pyPur = pyNodePur && (pyNodePur.debit - pyNodePur.credit) > 0 ? (pyNodePur.debit - pyNodePur.credit) : 0;
+
+  const hasPyNote28Activity = (pyNodeOp !== null && pyNodeOp.debit > 0) ||
+                              (pyPur > 0) ||
+                              (context.pyNodeBalances?.get('N_28_CL_RM')?.debit ?? 0) > 0;
+
+  const pyCl = hasPyNote28Activity && pyNodeCl ? pyNodeCl.debit : 0;
+  const pyConsumptions = hasPyNote28Activity ? (pyOp + pyPur - pyCl) : 0;
 
   if (op === 0 && pur === 0 && cl === 0) {
     context.diagnostics.push({

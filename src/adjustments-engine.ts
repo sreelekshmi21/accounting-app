@@ -31,6 +31,7 @@ import type Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import type {
   AdjustmentType,
+  StockCategory,
   AdjustmentStatus,
   AdjustmentRecord,
   AdjustmentLineRecord,
@@ -44,6 +45,77 @@ import type {
   AdjustedTrialBalanceRow,
   FSLIRecord,
 } from './electron-api';
+
+export type { StockCategory };
+
+// ── Unit Classification Helpers ───────────────────────────────────────────────
+
+export function getUnitType(database: Database.Database, unitId: string): 'MANUFACTURING' | 'TRADING' {
+  try {
+    // 1. Check UnitClassification table if present
+    const classRow = database.prepare(`
+      SELECT business_type FROM UnitClassification WHERE unit_id = ?
+    `).get(unitId) as { business_type?: string } | undefined;
+    if (classRow?.business_type) {
+      const bt = classRow.business_type.toUpperCase();
+      if (bt === 'TRADING' || bt === 'MANUFACTURING') return bt as 'MANUFACTURING' | 'TRADING';
+    }
+  } catch {
+    // Table not present yet
+  }
+
+  try {
+    // 2. Check Unit.unit_type column if present
+    const unitRow = database.prepare(`
+      SELECT unit_name, unit_type FROM Unit WHERE id = ?
+    `).get(unitId) as { unit_name?: string; unit_type?: string } | undefined;
+    if (unitRow?.unit_type) {
+      const ut = unitRow.unit_type.toUpperCase();
+      if (ut === 'TRADING' || ut === 'MANUFACTURING') return ut as 'MANUFACTURING' | 'TRADING';
+    }
+    // 3. Fallback: infer by unit name
+    if (unitRow?.unit_name && /\b(trading|trader|traders|trade)\b/i.test(unitRow.unit_name)) {
+      return 'TRADING';
+    }
+  } catch {
+    try {
+      const nameRow = database.prepare(`SELECT unit_name FROM Unit WHERE id = ?`).get(unitId) as { unit_name?: string } | undefined;
+      if (nameRow?.unit_name && /\b(trading|trader|traders|trade)\b/i.test(nameRow.unit_name)) {
+        return 'TRADING';
+      }
+    } catch {}
+  }
+
+  return 'MANUFACTURING';
+}
+
+export function setUnitType(database: Database.Database, unitId: string, unitType: 'MANUFACTURING' | 'TRADING'): void {
+  try {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS UnitClassification (
+        unit_id TEXT PRIMARY KEY,
+        business_type TEXT NOT NULL CHECK(business_type IN ('MANUFACTURING', 'TRADING')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    const now = new Date().toISOString();
+    database.prepare(`
+      INSERT INTO UnitClassification (unit_id, business_type, created_at, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(unit_id) DO UPDATE SET business_type = excluded.business_type, updated_at = excluded.updated_at
+    `).run(unitId, unitType, now, now);
+  } catch (err) {
+    console.warn('[adjustments-engine] setUnitType error:', err);
+  }
+
+  try {
+    const cols = database.prepare(`PRAGMA table_info(Unit)`).all() as Array<{ name: string }>;
+    if (cols.some(c => c.name === 'unit_type')) {
+      database.prepare('UPDATE Unit SET unit_type = ? WHERE id = ?').run(unitType, unitId);
+    }
+  } catch {}
+}
 
 // ── Validation Helpers ────────────────────────────────────────────────────────
 
@@ -269,23 +341,58 @@ export function createAdjustment(
 
   // Run in a single transaction
   const tx = database.transaction(() => {
-    insertAdj.run(
-      adjId,
-      adjNumber,
-      unitRow.entity_id,
-      input.unitId,
-      input.financialYearId,
-      dateStr,
-      input.adjustmentType || 'Other Adjustment',
-      input.narration.trim(),
-      validation.totalDebit,
-      validation.totalCredit,
-      isClosingStock,
-      closingStockVal,
-      createdBy,
-      now,
-      now,
-    );
+    const hasStockCatCol = (() => {
+      try {
+        const cols = database.prepare("PRAGMA table_info(Adjustment)").all() as Array<{ name: string }>;
+        return cols.some(c => c.name === 'stock_category');
+      } catch { return false; }
+    })();
+
+    if (hasStockCatCol) {
+      database.prepare(`
+        INSERT INTO Adjustment (
+          id, adjustment_number, entity_id, unit_id, financial_year_id,
+          adjustment_date, adjustment_type, narration, status,
+          total_debit, total_credit, is_closing_stock, closing_stock_value,
+          stock_category, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        adjId,
+        adjNumber,
+        unitRow.entity_id,
+        input.unitId,
+        input.financialYearId,
+        dateStr,
+        input.adjustmentType || 'Other Adjustment',
+        input.narration.trim(),
+        validation.totalDebit,
+        validation.totalCredit,
+        isClosingStock,
+        closingStockVal,
+        input.stockCategory || null,
+        createdBy,
+        now,
+        now,
+      );
+    } else {
+      insertAdj.run(
+        adjId,
+        adjNumber,
+        unitRow.entity_id,
+        input.unitId,
+        input.financialYearId,
+        dateStr,
+        input.adjustmentType || 'Other Adjustment',
+        input.narration.trim(),
+        validation.totalDebit,
+        validation.totalCredit,
+        isClosingStock,
+        closingStockVal,
+        createdBy,
+        now,
+        now,
+      );
+    }
 
     input.lines.forEach((line, index) => {
       const lineId = `adjline-${crypto.randomUUID()}`;
@@ -375,32 +482,71 @@ export function updateAdjustment(
   const now = new Date().toISOString();
 
   const tx = database.transaction(() => {
-    database.prepare(`
-      UPDATE Adjustment SET
-        unit_id = ?,
-        financial_year_id = ?,
-        adjustment_date = ?,
-        adjustment_type = ?,
-        narration = ?,
-        total_debit = ?,
-        total_credit = ?,
-        is_closing_stock = ?,
-        closing_stock_value = ?,
-        updated_at = ?
-      WHERE id = ?
-    `).run(
-      unitId,
-      fyId,
-      adjDate,
-      adjType,
-      narration,
-      validation.totalDebit,
-      validation.totalCredit,
-      isClosingStock,
-      closingStockVal,
-      now,
-      id,
-    );
+    const hasStockCatCol = (() => {
+      try {
+        const cols = database.prepare("PRAGMA table_info(Adjustment)").all() as Array<{ name: string }>;
+        return cols.some(c => c.name === 'stock_category');
+      } catch { return false; }
+    })();
+    const stockCategoryVal = input.stockCategory !== undefined ? input.stockCategory : (current.stockCategory || null);
+
+    if (hasStockCatCol) {
+      database.prepare(`
+        UPDATE Adjustment SET
+          unit_id = ?,
+          financial_year_id = ?,
+          adjustment_date = ?,
+          adjustment_type = ?,
+          narration = ?,
+          total_debit = ?,
+          total_credit = ?,
+          is_closing_stock = ?,
+          closing_stock_value = ?,
+          stock_category = ?,
+          updated_at = ?
+        WHERE id = ?
+      `).run(
+        unitId,
+        fyId,
+        adjDate,
+        adjType,
+        narration,
+        validation.totalDebit,
+        validation.totalCredit,
+        isClosingStock,
+        closingStockVal,
+        stockCategoryVal,
+        now,
+        id,
+      );
+    } else {
+      database.prepare(`
+        UPDATE Adjustment SET
+          unit_id = ?,
+          financial_year_id = ?,
+          adjustment_date = ?,
+          adjustment_type = ?,
+          narration = ?,
+          total_debit = ?,
+          total_credit = ?,
+          is_closing_stock = ?,
+          closing_stock_value = ?,
+          updated_at = ?
+        WHERE id = ?
+      `).run(
+        unitId,
+        fyId,
+        adjDate,
+        adjType,
+        narration,
+        validation.totalDebit,
+        validation.totalCredit,
+        isClosingStock,
+        closingStockVal,
+        now,
+        id,
+      );
+    }
 
     // Replace lines
     database.prepare('DELETE FROM AdjustmentLine WHERE adjustment_id = ?').run(id);
@@ -737,37 +883,77 @@ export function reverseAdjustment(
   const now = new Date().toISOString();
 
   const tx = database.transaction(() => {
-    // 1. Create reversal header with status 'Applied'
-    database.prepare(`
-      INSERT INTO Adjustment (
-        id, adjustment_number, entity_id, unit_id, financial_year_id,
-        adjustment_date, adjustment_type, narration, status,
-        total_debit, total_credit, is_closing_stock, closing_stock_value,
-        reversal_of_id, created_by, created_at, updated_at,
-        approved_by, approved_at, applied_by, applied_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      reversalId,
-      reversalNumber,
-      current.entityId,
-      current.unitId,
-      current.financialYearId,
-      now.split('T')[0],
-      current.adjustmentType,
-      `Reversal of ${current.adjustmentNumber}: ${reason.trim()}`,
-      current.totalCredit, // Swapped
-      current.totalDebit,  // Swapped
-      current.isClosingStock ? 1 : 0,
-      current.closingStockValue,
-      current.id,
-      reversedBy,
-      now,
-      now,
-      reversedBy,
-      now,
-      reversedBy,
-      now,
-    );
+    const hasStockCatCol = (() => {
+      try {
+        const cols = database.prepare("PRAGMA table_info(Adjustment)").all() as Array<{ name: string }>;
+        return cols.some(c => c.name === 'stock_category');
+      } catch { return false; }
+    })();
+
+    if (hasStockCatCol) {
+      database.prepare(`
+        INSERT INTO Adjustment (
+          id, adjustment_number, entity_id, unit_id, financial_year_id,
+          adjustment_date, adjustment_type, narration, status,
+          total_debit, total_credit, is_closing_stock, closing_stock_value,
+          stock_category, reversal_of_id, created_by, created_at, updated_at,
+          approved_by, approved_at, applied_by, applied_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        reversalId,
+        reversalNumber,
+        current.entityId,
+        current.unitId,
+        current.financialYearId,
+        now.split('T')[0],
+        current.adjustmentType,
+        `Reversal of ${current.adjustmentNumber}: ${reason.trim()}`,
+        current.totalCredit, // Swapped
+        current.totalDebit,  // Swapped
+        current.isClosingStock ? 1 : 0,
+        current.closingStockValue,
+        current.stockCategory || null,
+        current.id,
+        reversedBy,
+        now,
+        now,
+        reversedBy,
+        now,
+        reversedBy,
+        now,
+      );
+    } else {
+      database.prepare(`
+        INSERT INTO Adjustment (
+          id, adjustment_number, entity_id, unit_id, financial_year_id,
+          adjustment_date, adjustment_type, narration, status,
+          total_debit, total_credit, is_closing_stock, closing_stock_value,
+          reversal_of_id, created_by, created_at, updated_at,
+          approved_by, approved_at, applied_by, applied_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        reversalId,
+        reversalNumber,
+        current.entityId,
+        current.unitId,
+        current.financialYearId,
+        now.split('T')[0],
+        current.adjustmentType,
+        `Reversal of ${current.adjustmentNumber}: ${reason.trim()}`,
+        current.totalCredit, // Swapped
+        current.totalDebit,  // Swapped
+        current.isClosingStock ? 1 : 0,
+        current.closingStockValue,
+        current.id,
+        reversedBy,
+        now,
+        now,
+        reversedBy,
+        now,
+        reversedBy,
+        now,
+      );
+    }
 
     // 2. Insert inverse lines: Debit becomes Credit, Credit becomes Debit
     const insertLine = database.prepare(`
@@ -853,9 +1039,13 @@ export function reverseAdjustment(
 /**
  * Creates a dedicated, unit-specific Closing Stock adjustment entry.
  *
- * Accounting Treatment:
- *   Debit:  Inventories (CA_INVENT) [Increases Balance Sheet Current Assets]
- *   Credit: Changes in Inventories (EXP_CHG_INV) [Reduces Operating Expenses in Trading/P&L]
+ * Routing Rules:
+ *   Manufacturing Units:
+ *     - Raw Materials:    Debit CA_INVENT_RM (Note 17), Credit EXP_CHG_INV_CL_MFG (Note 25)
+ *     - Work-in-Progress: Debit CA_INVENT_WIP (Note 17), Credit EXP_CHG_INV_CL_WIP (Note 25)
+ *     - Finished Goods:   Debit CA_INVENT_FG (Note 17), Credit EXP_CHG_INV_CL_MFG (Note 25)
+ *   Trading Units:
+ *     - Trading Goods:    Debit CA_INVENT_TRD (Note 17), Credit EXP_TRD_CL_STOCK (Note 29)
  */
 export function createClosingStockAdjustment(
   database: Database.Database,
@@ -864,6 +1054,7 @@ export function createClosingStockAdjustment(
     financialYearId: string;
     adjustmentDate?: string;
     closingStockValue: number;
+    stockCategory?: StockCategory;
     inventoryFSLIId?: string;
     changesInInventoryFSLIId?: string;
     narration?: string;
@@ -874,49 +1065,245 @@ export function createClosingStockAdjustment(
     throw new Error('Closing stock value must be greater than zero.');
   }
 
-  // Look up canonical FSLIs CA_INVENT and EXP_CHG_INV
+  // 1. Determine stock category based on explicit input or unit classification
+  let category: StockCategory = input.stockCategory || 'FINISHED_GOODS';
+  if (!input.stockCategory) {
+    const unitType = getUnitType(database, input.unitId);
+    category = unitType === 'TRADING' ? 'TRADING_GOODS' : 'FINISHED_GOODS';
+  }
+
   let inventFSLIId = input.inventoryFSLIId;
-  if (!inventFSLIId) {
-    const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT' OR fsli_name = 'Inventories' LIMIT 1").get() as { id: string } | undefined;
-    if (!row) throw new Error("Canonical FSLI 'Inventories' (CA_INVENT) not found in FSLI catalog.");
-    inventFSLIId = row.id;
-  }
-
   let chgInventFSLIId = input.changesInInventoryFSLIId;
-  if (!chgInventFSLIId) {
-    const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV' OR fsli_name LIKE '%Changes in Inventories%' LIMIT 1").get() as { id: string } | undefined;
-    if (!row) throw new Error("Canonical FSLI 'Changes in Inventories' (EXP_CHG_INV) not found in FSLI catalog.");
-    chgInventFSLIId = row.id;
+
+  if (category === 'TRADING_GOODS') {
+    if (!inventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT_TRD' OR (fsli_code = 'CA_INVENT' AND parent_fsli_id IS NOT NULL) LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Inventories — Trading Goods' (CA_INVENT_TRD) not found in FSLI catalog.");
+      inventFSLIId = row.id;
+    }
+
+    if (!chgInventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_TRD_CL_STOCK' OR fsli_name LIKE '%Closing Stock%Trading%' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Closing Stock — Trading Goods' (EXP_TRD_CL_STOCK) not found in FSLI catalog.");
+      chgInventFSLIId = row.id;
+    }
+
+    const narration = input.narration || `Closing Stock valuation adjustment (Trading Goods) for FY as on ${input.adjustmentDate || new Date().toISOString().split('T')[0]}`;
+
+    return createAdjustment(database, {
+      unitId: input.unitId,
+      financialYearId: input.financialYearId,
+      adjustmentDate: input.adjustmentDate || new Date().toISOString().split('T')[0],
+      adjustmentType: 'Closing Stock',
+      narration,
+      isClosingStock: true,
+      closingStockValue: input.closingStockValue,
+      stockCategory: 'TRADING_GOODS',
+      createdBy: input.createdBy || 'User',
+      lines: [
+        {
+          ledgerName: 'Closing Stock (Trading Goods — Inventories)',
+          fsliId: inventFSLIId,
+          debit: input.closingStockValue,
+          credit: 0,
+          description: 'Closing Stock added to Current Assets (Trading Items — Note 17)',
+        },
+        {
+          ledgerName: 'Closing Stock (Trading Goods — Cost of Sales)',
+          fsliId: chgInventFSLIId,
+          debit: 0,
+          credit: input.closingStockValue,
+          description: 'Closing Stock credited to Cost of Trading Items Sold (Note 29)',
+        },
+      ],
+    });
+  } else if (category === 'WORK_IN_PROGRESS') {
+    if (!inventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT_WIP' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Inventories — WIP' (CA_INVENT_WIP) not found in FSLI catalog.");
+      inventFSLIId = row.id;
+    }
+
+    if (!chgInventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV_CL_WIP' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Closing Stock — WIP' (EXP_CHG_INV_CL_WIP) not found in FSLI catalog.");
+      chgInventFSLIId = row.id;
+    }
+
+    const narration = input.narration || `Closing Stock valuation adjustment (WIP) for FY as on ${input.adjustmentDate || new Date().toISOString().split('T')[0]}`;
+
+    return createAdjustment(database, {
+      unitId: input.unitId,
+      financialYearId: input.financialYearId,
+      adjustmentDate: input.adjustmentDate || new Date().toISOString().split('T')[0],
+      adjustmentType: 'Closing Stock',
+      narration,
+      isClosingStock: true,
+      closingStockValue: input.closingStockValue,
+      stockCategory: 'WORK_IN_PROGRESS',
+      createdBy: input.createdBy || 'User',
+      lines: [
+        {
+          ledgerName: 'Closing Stock (WIP — Inventories)',
+          fsliId: inventFSLIId,
+          debit: input.closingStockValue,
+          credit: 0,
+          description: 'Closing Stock added to Inventories (WIP — Note 17)',
+        },
+        {
+          ledgerName: 'Closing Stock (WIP — P&L)',
+          fsliId: chgInventFSLIId,
+          debit: 0,
+          credit: input.closingStockValue,
+          description: 'Closing Stock credited to Changes in Inventories WIP (Note 25)',
+        },
+      ],
+    });
+  } else if (category === 'RAW_MATERIALS') {
+    if (!inventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT_RM' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Inventories — Raw Materials' (CA_INVENT_RM) not found in FSLI catalog.");
+      inventFSLIId = row.id;
+    }
+
+    if (!chgInventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV_CL_MFG' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Changes in Inventories' (EXP_CHG_INV) not found in FSLI catalog.");
+      chgInventFSLIId = row.id;
+    }
+
+    const narration = input.narration || `Closing Stock valuation adjustment (Raw Materials) for FY as on ${input.adjustmentDate || new Date().toISOString().split('T')[0]}`;
+
+    return createAdjustment(database, {
+      unitId: input.unitId,
+      financialYearId: input.financialYearId,
+      adjustmentDate: input.adjustmentDate || new Date().toISOString().split('T')[0],
+      adjustmentType: 'Closing Stock',
+      narration,
+      isClosingStock: true,
+      closingStockValue: input.closingStockValue,
+      stockCategory: 'RAW_MATERIALS',
+      createdBy: input.createdBy || 'User',
+      lines: [
+        {
+          ledgerName: 'Closing Stock (Raw Materials — Inventories)',
+          fsliId: inventFSLIId,
+          debit: input.closingStockValue,
+          credit: 0,
+          description: 'Closing Stock added to Inventories (Raw Materials — Note 17)',
+        },
+        {
+          ledgerName: 'Closing Stock (Raw Materials — P&L)',
+          fsliId: chgInventFSLIId,
+          debit: 0,
+          credit: input.closingStockValue,
+          description: 'Closing Stock credited to Changes in Inventories (Note 25)',
+        },
+      ],
+    });
+  } else {
+    // FINISHED_GOODS (Manufacturing Units) - preserves existing behavior
+    if (!inventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT_FG' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT' OR fsli_name = 'Inventories' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Inventories' (CA_INVENT) not found in FSLI catalog.");
+      inventFSLIId = row.id;
+    }
+
+    if (!chgInventFSLIId) {
+      const row = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV_CL_MFG' LIMIT 1").get() as { id: string } | undefined
+        || database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_CHG_INV' OR fsli_name LIKE '%Changes in Inventories%' LIMIT 1").get() as { id: string } | undefined;
+      if (!row) throw new Error("Canonical FSLI 'Changes in Inventories' (EXP_CHG_INV) not found in FSLI catalog.");
+      chgInventFSLIId = row.id;
+    }
+
+    const narration = input.narration || `Closing Stock valuation adjustment for FY as on ${input.adjustmentDate || new Date().toISOString().split('T')[0]}`;
+
+    return createAdjustment(database, {
+      unitId: input.unitId,
+      financialYearId: input.financialYearId,
+      adjustmentDate: input.adjustmentDate || new Date().toISOString().split('T')[0],
+      adjustmentType: 'Closing Stock',
+      narration,
+      isClosingStock: true,
+      closingStockValue: input.closingStockValue,
+      stockCategory: 'FINISHED_GOODS',
+      createdBy: input.createdBy || 'User',
+      lines: [
+        {
+          ledgerName: 'Closing Stock (Inventories)',
+          fsliId: inventFSLIId,
+          debit: input.closingStockValue,
+          credit: 0,
+          description: 'Closing Stock added to Inventories (Current Assets)',
+        },
+        {
+          ledgerName: 'Closing Stock (Trading / P&L)',
+          fsliId: chgInventFSLIId,
+          debit: 0,
+          credit: input.closingStockValue,
+          description: 'Closing Stock credited to Changes in Inventories (Expense credit)',
+        },
+      ],
+    });
   }
+}
 
-  const narration = input.narration || `Closing Stock valuation adjustment for FY as on ${input.adjustmentDate || new Date().toISOString().split('T')[0]}`;
+/**
+ * Controlled migration / realignment helper:
+ * Realigns existing Closing Stock adjustments for Trading units so their
+ * lines correctly map to Note 17 (Trading Items) and Note 29 (Cost of Trading Items Sold)
+ * instead of Note 25. Manufacturing units remain untouched.
+ */
+export function realignTradingClosingStockAdjustments(database: Database.Database): number {
+  let count = 0;
+  try {
+    const adjRows = database.prepare(`
+      SELECT a.id, a.unit_id, u.unit_name
+      FROM Adjustment a
+      JOIN Unit u ON a.unit_id = u.id
+      WHERE a.is_closing_stock = 1
+    `).all() as Array<{ id: string; unit_id: string; unit_name: string }>;
 
-  return createAdjustment(database, {
-    unitId: input.unitId,
-    financialYearId: input.financialYearId,
-    adjustmentDate: input.adjustmentDate || new Date().toISOString().split('T')[0],
-    adjustmentType: 'Closing Stock',
-    narration,
-    isClosingStock: true,
-    closingStockValue: input.closingStockValue,
-    createdBy: input.createdBy || 'User',
-    lines: [
-      {
-        ledgerName: 'Closing Stock (Inventories)',
-        fsliId: inventFSLIId,
-        debit: input.closingStockValue,
-        credit: 0,
-        description: 'Closing Stock added to Inventories (Current Assets)',
-      },
-      {
-        ledgerName: 'Closing Stock (Trading / P&L)',
-        fsliId: chgInventFSLIId,
-        debit: 0,
-        credit: input.closingStockValue,
-        description: 'Closing Stock credited to Changes in Inventories (Expense credit)',
-      },
-    ],
-  });
+    const trdAsset = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT_TRD' LIMIT 1").get() as { id: string } | undefined;
+    const trdExpense = database.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_TRD_CL_STOCK' LIMIT 1").get() as { id: string } | undefined;
+
+    if (!trdAsset || !trdExpense) return 0;
+
+    for (const adj of adjRows) {
+      const unitType = getUnitType(database, adj.unit_id);
+      if (unitType === 'TRADING') {
+        database.prepare(`
+          UPDATE AdjustmentLine
+          SET fsli_id = ?, fsli_code = 'CA_INVENT_TRD', fsli_name = 'Inventories — Trading Goods'
+          WHERE adjustment_id = ? AND debit > 0
+            AND (fsli_code = 'CA_INVENT' OR fsli_code = 'CA_INVENT_FG' OR fsli_code IS NULL)
+        `).run(trdAsset.id, adj.id);
+
+        database.prepare(`
+          UPDATE AdjustmentLine
+          SET fsli_id = ?, fsli_code = 'EXP_TRD_CL_STOCK', fsli_name = 'Closing Stock — Trading Goods'
+          WHERE adjustment_id = ? AND credit > 0
+            AND (fsli_code = 'EXP_CHG_INV' OR fsli_code = 'EXP_CHG_INV_CL_OTH' OR fsli_code = 'EXP_CHG_INV_CL_MFG' OR fsli_code IS NULL)
+        `).run(trdExpense.id, adj.id);
+
+        try {
+          database.prepare(`UPDATE Adjustment SET stock_category = 'TRADING_GOODS' WHERE id = ?`).run(adj.id);
+        } catch {}
+
+        count++;
+      }
+    }
+  } catch (err) {
+    // Non-fatal if schema not ready
+  }
+  return count;
 }
 
 // ── Query Functions ───────────────────────────────────────────────────────────
@@ -925,12 +1312,20 @@ export function getAdjustmentById(
   database: Database.Database,
   id: string,
 ): AdjustmentRecord | null {
+  const hasStockCat = (() => {
+    try {
+      const cols = database.prepare("PRAGMA table_info(Adjustment)").all() as Array<{ name: string }>;
+      return cols.some(c => c.name === 'stock_category');
+    } catch { return false; }
+  })();
+
   const row = database.prepare(`
     SELECT
       a.id, a.adjustment_number, a.entity_id, a.unit_id, u.unit_name,
       a.financial_year_id, fy.year_label as financial_year_label,
       a.adjustment_date, a.adjustment_type, a.narration, a.status,
       a.total_debit, a.total_credit, a.is_closing_stock, a.closing_stock_value,
+      ${hasStockCat ? 'a.stock_category,' : 'NULL as stock_category,'}
       a.reversal_of_id, ro.adjustment_number as reversal_of_number,
       a.reversed_by_id, rb.adjustment_number as reversed_by_number,
       a.created_by, a.created_at, a.updated_at,
@@ -961,6 +1356,7 @@ export function getAdjustmentById(
     total_credit: number;
     is_closing_stock: number;
     closing_stock_value: number | null;
+    stock_category?: string | null;
     reversal_of_id: string | null;
     reversal_of_number: string | null;
     reversed_by_id: string | null;

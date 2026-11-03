@@ -113,6 +113,7 @@ export interface UnitRecord {
   id: string;
   entityId: string;
   unitName: string;
+  unitType?: 'MANUFACTURING' | 'TRADING' | string;
   createdAt: string;
 }
 
@@ -469,7 +470,7 @@ export interface ElectronAPI {
   listUnits: () => Promise<UnitRecord[]>;
 
   /** Creates a new unit under the default entity. Returns the created unit. */
-  createUnit: (unitName: string) => Promise<UnitRecord>;
+  createUnit: (unitName: string, unitType?: 'MANUFACTURING' | 'TRADING') => Promise<UnitRecord>;
 
   // ── Phase 5 Step 1: Mapping Data Model IPC ────────────────────────────
 
@@ -1500,6 +1501,12 @@ export type AdjustmentType =
   | 'Other Adjustment'
   | (string & {});
 
+export type StockCategory =
+  | 'RAW_MATERIALS'
+  | 'FINISHED_GOODS'
+  | 'WORK_IN_PROGRESS'
+  | 'TRADING_GOODS';
+
 export type AdjustmentStatus =
   | 'Draft'
   | 'PendingReview'
@@ -1540,6 +1547,7 @@ export interface AdjustmentRecord {
   totalCredit: number;
   isClosingStock: boolean;
   closingStockValue?: number | null;
+  stockCategory?: StockCategory | null;
   reversalOfId?: string | null;
   reversalOfNumber?: string | null;
   reversedById?: string | null;
@@ -1579,6 +1587,7 @@ export interface CreateAdjustmentInput {
   narration: string;
   isClosingStock?: boolean;
   closingStockValue?: number;
+  stockCategory?: StockCategory;
   lines: CreateAdjustmentLineInput[];
   createdBy?: string;
 }
@@ -1591,6 +1600,7 @@ export interface UpdateAdjustmentInput {
   narration?: string;
   isClosingStock?: boolean;
   closingStockValue?: number;
+  stockCategory?: StockCategory;
   lines?: CreateAdjustmentLineInput[];
   updatedBy?: string;
 }

@@ -668,6 +668,10 @@ export const DEFAULT_FSLI_TO_NODE_MAPPINGS: FSLIToNodeMappingDef[] = [
   // Current Assets
   { fsliCode: 'CA_CURR_INV', nodeCode: 'N_19_DEP_MED' },
   { fsliCode: 'CA_INVENT', nodeCode: 'N_17_FG' },
+  { fsliCode: 'CA_INVENT_RM', nodeCode: 'N_17_RM' },
+  { fsliCode: 'CA_INVENT_WIP', nodeCode: 'N_17_WIP' },
+  { fsliCode: 'CA_INVENT_FG', nodeCode: 'N_17_FG' },
+  { fsliCode: 'CA_INVENT_TRD', nodeCode: 'N_17_TRADE' },
   { fsliCode: 'CA_TRADE_REC', nodeCode: 'N_14_UNSEC' },
   { fsliCode: 'CA_TRADE_REC_C1', nodeCode: 'N_14_UNSEC' },
   { fsliCode: 'CA_TRADE_REC_C2', nodeCode: 'N_14_UNSEC' },
@@ -741,4 +745,8 @@ export const DEFAULT_FSLI_TO_NODE_MAPPINGS: FSLIToNodeMappingDef[] = [
   { fsliCode: 'EXP_CHG_INV_CL_MFG', nodeCode: 'N_25_CL_MFG' },
   { fsliCode: 'EXP_CHG_INV_CL_WIP', nodeCode: 'N_25_CL_WIP' },
   { fsliCode: 'EXP_CHG_INV_CL_OTH', nodeCode: 'N_25_CL_OTH' },
+
+  // ── Trading Stock Movement child FSLIs → Schedule 29 component nodes ─
+  { fsliCode: 'EXP_TRD_OP_STOCK', nodeCode: 'N_29_OP_TRD' },
+  { fsliCode: 'EXP_TRD_CL_STOCK', nodeCode: 'N_29_CL_TRD' },
 ];

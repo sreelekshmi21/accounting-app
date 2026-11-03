@@ -481,8 +481,8 @@ ipcMain.handle('unit:list', async () => {
 });
 
 /** Creates a new unit under the default entity. */
-ipcMain.handle('unit:create', async (_event, unitName: string) => {
-  return createUnit(unitName);
+ipcMain.handle('unit:create', async (_event, unitName: string, unitType?: string) => {
+  return createUnit(unitName, unitType);
 });
 
 // ── Phase 5 Step 1: Mapping Data Model IPC Handlers ─────────────────────────

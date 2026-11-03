@@ -308,7 +308,14 @@ const KEYWORD_CLASSIFICATION_RULES: KeywordClassificationRule[] = [
     reasonTemplate: (kw) => `Keyword '${kw}' → Opening Stock WIP (Schedule 25)`,
   },
   {
-    keywords: ['opening stock - trading', 'opening stock - other'],
+    keywords: ['opening stock - trading'],
+    targetFSLICode: 'EXP_TRD_OP_STOCK',
+    classification: 'Opening Stock — Trading Goods',
+    confidence: 0.95,
+    reasonTemplate: (kw) => `Keyword '${kw}' → Opening Stock Trading (Schedule 29)`,
+  },
+  {
+    keywords: ['opening stock - other'],
     targetFSLICode: 'EXP_CHG_INV_OP_OTH',
     classification: 'Opening Stock — Other',
     confidence: 0.92,
@@ -330,7 +337,14 @@ const KEYWORD_CLASSIFICATION_RULES: KeywordClassificationRule[] = [
     reasonTemplate: (kw) => `Keyword '${kw}' → Closing Stock WIP (Schedule 25)`,
   },
   {
-    keywords: ['closing stock - trading', 'closing stock - other'],
+    keywords: ['closing stock - trading'],
+    targetFSLICode: 'EXP_TRD_CL_STOCK',
+    classification: 'Closing Stock — Trading Goods',
+    confidence: 0.95,
+    reasonTemplate: (kw) => `Keyword '${kw}' → Closing Stock Trading (Schedule 29)`,
+  },
+  {
+    keywords: ['closing stock - other'],
     targetFSLICode: 'EXP_CHG_INV_CL_OTH',
     classification: 'Closing Stock — Other',
     confidence: 0.92,

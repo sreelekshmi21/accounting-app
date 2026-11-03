@@ -110,6 +110,9 @@ import {
   getAdjustmentAuditHistory as getAdjustmentAuditHistoryImpl,
   getAdjustmentsWorkbenchData as getAdjustmentsWorkbenchDataImpl,
   getAdjustedTrialBalance as getAdjustedTrialBalanceImpl,
+  getUnitType as getUnitTypeImpl,
+  setUnitType as setUnitTypeImpl,
+  realignTradingClosingStockAdjustments as realignTradingClosingStockAdjustmentsImpl,
 } from './adjustments-engine';
 import {
   getConsolidationWorkbenchData as getConsolidationWorkbenchDataImpl,
@@ -293,6 +296,14 @@ export function initDatabase(): Database.Database {
       unit_name   TEXT NOT NULL,
       created_at  TEXT NOT NULL,
       FOREIGN KEY (entity_id) REFERENCES Entity(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS UnitClassification (
+      unit_id       TEXT PRIMARY KEY,
+      business_type TEXT NOT NULL CHECK(business_type IN ('MANUFACTURING', 'TRADING')),
+      created_at    TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      FOREIGN KEY (unit_id) REFERENCES Unit(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS FinancialYear (
@@ -580,6 +591,7 @@ export function initDatabase(): Database.Database {
       total_credit        REAL NOT NULL DEFAULT 0,
       is_closing_stock    INTEGER NOT NULL DEFAULT 0,
       closing_stock_value REAL,
+      stock_category      TEXT,
       reversal_of_id      TEXT,
       reversed_by_id      TEXT,
       created_by          TEXT,
@@ -1017,6 +1029,25 @@ export function initDatabase(): Database.Database {
     ensureReportingHierarchyTables(db);
   } catch (err) {
     console.warn('[Database] Failed to initialize Phase 10 Reporting Hierarchy tables:', err);
+  }
+
+  // Schema migration: ensure Adjustment has 'stock_category' column for existing DBs
+  try {
+    const adjCols = db.prepare(`PRAGMA table_info(Adjustment)`).all() as Array<{ name: string }>;
+    const hasStockCat = adjCols.some((c) => c.name === 'stock_category');
+    if (!hasStockCat) {
+      db.exec(`ALTER TABLE Adjustment ADD COLUMN stock_category TEXT`);
+      console.log('[Database] Migrated Adjustment table: added stock_category column');
+    }
+  } catch (err) {
+    console.warn('[Database] Failed to migrate Adjustment stock_category column:', err);
+  }
+
+  // Controlled realignment of legacy trading closing stock adjustments
+  try {
+    realignTradingClosingStockAdjustmentsImpl(db);
+  } catch (err) {
+    console.warn('[Database] Failed to realign trading closing stock adjustments:', err);
   }
 
   console.log('[Database] Initialized successfully with Phase 10 schema');
@@ -1598,6 +1629,7 @@ export function getUnits(): import('./electron-api').UnitRecord[] {
     id: r.id,
     entityId: r.entity_id,
     unitName: r.unit_name,
+    unitType: getUnitTypeImpl(database, r.id),
     createdAt: r.created_at,
   }));
 }
@@ -1606,7 +1638,7 @@ export function getUnits(): import('./electron-api').UnitRecord[] {
  * Create a new unit under the default entity.
  * Rejects duplicates (case-insensitive name match).
  */
-export function createUnit(unitName: string): import('./electron-api').UnitRecord {
+export function createUnit(unitName: string, unitType?: 'MANUFACTURING' | 'TRADING' | string): import('./electron-api').UnitRecord {
   const database = getDatabase();
   const name = (unitName || '').trim();
 
@@ -1631,10 +1663,16 @@ export function createUnit(unitName: string): import('./electron-api').UnitRecor
     VALUES (?, ?, ?, ?)
   `).run(id, DEFAULT_ENTITY_ID, name, now);
 
+  const resolvedType = (unitType ? unitType.toUpperCase() : null) as 'MANUFACTURING' | 'TRADING' | null;
+  if (resolvedType === 'MANUFACTURING' || resolvedType === 'TRADING') {
+    setUnitTypeImpl(database, id, resolvedType);
+  }
+
   return {
     id,
     entityId: DEFAULT_ENTITY_ID,
     unitName: name,
+    unitType: resolvedType || getUnitTypeImpl(database, id),
     createdAt: now,
   };
 }
@@ -3773,6 +3811,36 @@ export function getAdjustedTrialBalanceFromDb(
 ): AdjustedTrialBalanceData {
   const database = getDatabase();
   return getAdjustedTrialBalanceImpl(database, financialYearId, unitId);
+}
+
+export function createClosingStockAdjustmentInDb(input: {
+  unitId: string;
+  financialYearId: string;
+  adjustmentDate?: string;
+  closingStockValue: number;
+  stockCategory?: import('./electron-api').StockCategory;
+  inventoryFSLIId?: string;
+  changesInInventoryFSLIId?: string;
+  narration?: string;
+  createdBy?: string;
+}): AdjustmentRecord {
+  const database = getDatabase();
+  return createClosingStockAdjustmentImpl(database, input);
+}
+
+export function getUnitTypeInDb(unitId: string): 'MANUFACTURING' | 'TRADING' {
+  const database = getDatabase();
+  return getUnitTypeImpl(database, unitId);
+}
+
+export function setUnitTypeInDb(unitId: string, unitType: 'MANUFACTURING' | 'TRADING'): void {
+  const database = getDatabase();
+  setUnitTypeImpl(database, unitId, unitType);
+}
+
+export function realignTradingClosingStockAdjustmentsInDb(): number {
+  const database = getDatabase();
+  return realignTradingClosingStockAdjustmentsImpl(database);
 }
 
 // ── Phase 9: Consolidation DB Wrappers ────────────────────────────────────────

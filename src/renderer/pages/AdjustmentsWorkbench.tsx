@@ -11,6 +11,7 @@ import type {
   CreateAdjustmentLineInput,
   AdjustedTrialBalanceData,
   FSLIRecord,
+  StockCategory,
 } from '../../electron-api';
 
 interface AdjustmentsWorkbenchProps {
@@ -127,6 +128,7 @@ export default function AdjustmentsWorkbench({
   const [csUnitId, setCsUnitId] = useState('');
   const [csDate, setCsDate] = useState(new Date().toISOString().split('T')[0]);
   const [csValue, setCsValue] = useState<number | ''>('');
+  const [csStockCategory, setCsStockCategory] = useState<StockCategory>('FINISHED_GOODS');
   const [csInventoryFSLIId, setCsInventoryFSLIId] = useState('');
   const [csNarration, setCsNarration] = useState('');
 
@@ -429,32 +431,68 @@ export default function AdjustmentsWorkbench({
 
     try {
       setActionInProgress('closing-stock');
-      const invFSLI = csInventoryFSLIId || data?.fslis.find((f) => f.fsliCode === 'CA_INVENT')?.id || '';
-      const chgInvFSLI = data?.fslis.find((f) => f.fsliCode === 'EXP_CHG_INV')?.id || '';
+
+      let invFSLICode = 'CA_INVENT_FG';
+      let chgInvFSLICode = 'EXP_CHG_INV_CL_MFG';
+      let assetDesc = 'Closing Stock added to Inventories (Finished Goods — Note 17)';
+      let expenseDesc = 'Closing Stock credited to Changes in Inventories (Note 25)';
+      let assetLedgerName = 'Closing Stock (Finished Goods — Inventories)';
+      let expenseLedgerName = 'Closing Stock (Finished Goods — Changes in Inv)';
+
+      if (csStockCategory === 'TRADING_GOODS') {
+        invFSLICode = 'CA_INVENT_TRD';
+        chgInvFSLICode = 'EXP_TRD_CL_STOCK';
+        assetDesc = 'Closing Stock added to Inventories (Trading Items — Note 17)';
+        expenseDesc = 'Closing Stock credited to Cost of Trading Items Sold (Note 29)';
+        assetLedgerName = 'Closing Stock (Trading Goods — Inventories)';
+        expenseLedgerName = 'Closing Stock (Trading Goods — Cost of Sales)';
+      } else if (csStockCategory === 'WORK_IN_PROGRESS') {
+        invFSLICode = 'CA_INVENT_WIP';
+        chgInvFSLICode = 'EXP_CHG_INV_CL_WIP';
+        assetDesc = 'Closing Stock added to Inventories (WIP — Note 17)';
+        expenseDesc = 'Closing Stock credited to Changes in Inventories WIP (Note 25)';
+        assetLedgerName = 'Closing Stock (WIP — Inventories)';
+        expenseLedgerName = 'Closing Stock (WIP — Changes in Inv)';
+      } else if (csStockCategory === 'RAW_MATERIALS') {
+        invFSLICode = 'CA_INVENT_RM';
+        chgInvFSLICode = 'EXP_CHG_INV_CL_MFG';
+        assetDesc = 'Closing Stock added to Inventories (Raw Materials — Note 17)';
+        expenseDesc = 'Closing Stock credited to Changes in Inventories (Note 25)';
+        assetLedgerName = 'Closing Stock (Raw Materials — Inventories)';
+        expenseLedgerName = 'Closing Stock (Raw Materials — Changes in Inv)';
+      }
+
+      const invFSLI = csInventoryFSLIId ||
+        data?.fslis.find((f) => f.fsliCode === invFSLICode)?.id ||
+        data?.fslis.find((f) => f.fsliCode === 'CA_INVENT')?.id || '';
+
+      const chgInvFSLI = data?.fslis.find((f) => f.fsliCode === chgInvFSLICode)?.id ||
+        data?.fslis.find((f) => f.fsliCode === 'EXP_CHG_INV')?.id || '';
 
       const res = await window.electronAPI.createAdjustment({
         unitId: csUnitId,
         financialYearId: activeFYId,
         adjustmentDate: csDate,
         adjustmentType: 'Closing Stock',
-        narration: csNarration || `Closing Stock valuation adjustment as on ${csDate}`,
+        stockCategory: csStockCategory,
+        narration: csNarration || `Closing Stock valuation adjustment (${csStockCategory.replace(/_/g, ' ')}) as on ${csDate}`,
         isClosingStock: true,
         closingStockValue: val,
         createdBy: 'Store Manager',
         lines: [
           {
-            ledgerName: 'Closing Stock (Inventories)',
+            ledgerName: assetLedgerName,
             fsliId: invFSLI,
             debit: val,
             credit: 0,
-            description: 'Closing Stock added to Current Assets (Inventories)',
+            description: assetDesc,
           },
           {
-            ledgerName: 'Closing Stock (Trading / P&L)',
+            ledgerName: expenseLedgerName,
             fsliId: chgInvFSLI,
             debit: 0,
             credit: val,
-            description: 'Closing Stock credited to Changes in Inventories (Expense credit)',
+            description: expenseDesc,
           },
         ],
       });
@@ -725,7 +763,17 @@ export default function AdjustmentsWorkbench({
 
           <button
             className="btn btn-secondary"
-            onClick={() => setShowClosingStockModal(true)}
+            onClick={() => {
+              const firstUnit = data?.units[0];
+              const initialUnitId = csUnitId || firstUnit?.id || '';
+              setCsUnitId(initialUnitId);
+              const u = data?.units.find((x) => x.id === initialUnitId);
+              if (u) {
+                const isTrade = u.unitType === 'TRADING' || /\b(trading|trader|traders|trade)\b/i.test(u.unitName);
+                setCsStockCategory(isTrade ? 'TRADING_GOODS' : 'FINISHED_GOODS');
+              }
+              setShowClosingStockModal(true);
+            }}
             title="Create a dedicated Closing Stock adjustment entry"
           >
             📦 + Closing Stock
@@ -1328,10 +1376,20 @@ export default function AdjustmentsWorkbench({
                   <select
                     style={{ width: '100%', padding: '6px 8px', borderRadius: '4px', border: '1px solid #cbd5e1' }}
                     value={csUnitId}
-                    onChange={(e) => setCsUnitId(e.target.value)}
+                    onChange={(e) => {
+                      const newUid = e.target.value;
+                      setCsUnitId(newUid);
+                      const u = data?.units.find((x) => x.id === newUid);
+                      if (u) {
+                        const isTrade = u.unitType === 'TRADING' || /\b(trading|trader|traders|trade)\b/i.test(u.unitName);
+                        setCsStockCategory(isTrade ? 'TRADING_GOODS' : 'FINISHED_GOODS');
+                      }
+                    }}
                   >
                     {data?.units.map((u) => (
-                      <option key={u.id} value={u.id}>{u.unitName}</option>
+                      <option key={u.id} value={u.id}>
+                        {u.unitName} {u.unitType ? `(${u.unitType})` : ''}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1348,6 +1406,22 @@ export default function AdjustmentsWorkbench({
               </div>
 
               <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', marginBottom: '4px', fontWeight: 'bold', fontSize: '12px' }}>
+                  Stock Category & Schedule Routing *
+                </label>
+                <select
+                  style={{ width: '100%', padding: '6px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
+                  value={csStockCategory}
+                  onChange={(e) => setCsStockCategory(e.target.value as StockCategory)}
+                >
+                  <option value="FINISHED_GOODS">Manufacturing: Finished Goods → Note 25</option>
+                  <option value="WORK_IN_PROGRESS">Manufacturing: Work-in-Progress (WIP) → Note 25</option>
+                  <option value="RAW_MATERIALS">Manufacturing: Raw Materials → Note 25</option>
+                  <option value="TRADING_GOODS">Trading: Trading Goods / Stock → Note 29 (Cost of Trading Items)</option>
+                </select>
+              </div>
+
+              <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', marginBottom: '4px', fontWeight: 'bold', fontSize: '12px' }}>Closing Stock Value (₹) *</label>
                 <input
                   type="number"
@@ -1361,12 +1435,13 @@ export default function AdjustmentsWorkbench({
               </div>
 
               <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', marginBottom: '4px', fontWeight: 'bold', fontSize: '12px' }}>Inventory Asset FSLI</label>
+                <label style={{ display: 'block', marginBottom: '4px', fontWeight: 'bold', fontSize: '12px' }}>Inventory Asset FSLI (Optional Override)</label>
                 <select
                   style={{ width: '100%', padding: '6px 8px', borderRadius: '4px', border: '1px solid #cbd5e1' }}
                   value={csInventoryFSLIId}
                   onChange={(e) => setCsInventoryFSLIId(e.target.value)}
                 >
+                  <option value="">(Auto-select based on stock category)</option>
                   {data?.fslis.filter((f) => f.category === 'Asset').map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.fsliName || (f as any).fsli_name} ({f.fsliCode || (f as any).fsli_code || ''})
@@ -1389,14 +1464,51 @@ export default function AdjustmentsWorkbench({
               {/* Live Balanced Preview */}
               <div style={{ padding: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
                 <div style={{ fontWeight: 'bold', fontSize: '12px', marginBottom: '6px' }}>Auto-Generated Balanced Journal Entry:</div>
-                <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px dashed #cbd5e1' }}>
-                  <span>Dr Inventories (CA_INVENT) [Balance Sheet Asset]</span>
-                  <span style={{ fontWeight: 'bold', color: '#059669' }}>₹{formatINR(Number(csValue) || 0)}</span>
-                </div>
-                <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
-                  <span>Cr Changes in Inventories (EXP_CHG_INV) [Trading/P&L Credit]</span>
-                  <span style={{ fontWeight: 'bold', color: '#2563eb' }}>₹{formatINR(Number(csValue) || 0)}</span>
-                </div>
+                {csStockCategory === 'TRADING_GOODS' ? (
+                  <>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px dashed #cbd5e1' }}>
+                      <span>Dr Inventories — Trading Goods (CA_INVENT_TRD) [Note 17 Asset]</span>
+                      <span style={{ fontWeight: 'bold', color: '#059669' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                      <span>Cr Cost of Trading Items Sold — Closing Stock (EXP_TRD_CL_STOCK) [Note 29 Credit]</span>
+                      <span style={{ fontWeight: 'bold', color: '#2563eb' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                  </>
+                ) : csStockCategory === 'WORK_IN_PROGRESS' ? (
+                  <>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px dashed #cbd5e1' }}>
+                      <span>Dr Inventories — WIP (CA_INVENT_WIP) [Note 17 Asset]</span>
+                      <span style={{ fontWeight: 'bold', color: '#059669' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                      <span>Cr Changes in Inventories — WIP (EXP_CHG_INV_CL_WIP) [Note 25 Credit]</span>
+                      <span style={{ fontWeight: 'bold', color: '#2563eb' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                  </>
+                ) : csStockCategory === 'RAW_MATERIALS' ? (
+                  <>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px dashed #cbd5e1' }}>
+                      <span>Dr Inventories — Raw Materials (CA_INVENT_RM) [Note 17 Asset]</span>
+                      <span style={{ fontWeight: 'bold', color: '#059669' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                      <span>Cr Changes in Inventories — Raw Materials (EXP_CHG_INV_CL_MFG) [Note 25 Credit]</span>
+                      <span style={{ fontWeight: 'bold', color: '#2563eb' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px dashed #cbd5e1' }}>
+                      <span>Dr Inventories — Finished Goods (CA_INVENT_FG) [Note 17 Asset]</span>
+                      <span style={{ fontWeight: 'bold', color: '#059669' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                    <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                      <span>Cr Changes in Inventories — Finished Goods (EXP_CHG_INV_CL_MFG) [Note 25 Credit]</span>
+                      <span style={{ fontWeight: 'bold', color: '#2563eb' }}>₹{formatINR(Number(csValue) || 0)}</span>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
