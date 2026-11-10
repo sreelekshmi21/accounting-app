@@ -29,7 +29,6 @@ export function calculateTradingCOGS(context: ScheduleCalculationContext): Tradi
     if (clNode) {
       const netCredit = clNode.credit - clNode.debit;
       if (netCredit !== 0) return Math.abs(netCredit);
-      if (clNode.debit !== 0) return Math.abs(clNode.debit);
     }
     const tradeNode = balances.get('N_17_TRADE');
     if (tradeNode) {
@@ -48,13 +47,17 @@ export function calculateTradingCOGS(context: ScheduleCalculationContext): Tradi
   const pyCl = getClosingStock(true);
   const cl = getClosingStock(false);
 
-  const op = nodeOp ? (nodeOp.debit - nodeOp.credit) : pyCl;
-  const pur = nodePur ? (nodePur.debit - nodePur.credit) : (context.fsliBalances.get('EXP_PUR_STOCK')?.debit || 0);
+  const opNet = nodeOp ? (nodeOp.debit - nodeOp.credit) : 0;
+  const op = opNet !== 0 ? opNet : pyCl;
+
+  const purNet = nodePur ? (nodePur.debit - nodePur.credit) : 0;
+  const pur = purNet !== 0 ? purNet : (context.fsliBalances.get('EXP_PUR_STOCK')?.debit || 0);
 
   const cogs = op + pur - cl;
 
   const pyOp = pyNodeOp ? (pyNodeOp.debit - pyNodeOp.credit) : 0;
-  const pyPur = pyNodePur ? (pyNodePur.debit - pyNodePur.credit) : (context.pyFsliBalances?.get('EXP_PUR_STOCK')?.debit || 0);
+  const pyPurNet = pyNodePur ? (pyNodePur.debit - pyNodePur.credit) : 0;
+  const pyPur = pyPurNet !== 0 ? pyPurNet : (context.pyFsliBalances?.get('EXP_PUR_STOCK')?.debit || 0);
   const pyCogs = pyOp + pyPur - pyCl;
 
   return {

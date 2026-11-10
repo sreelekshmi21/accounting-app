@@ -47,6 +47,8 @@ export interface ScheduleCalculationContext {
   financialYearId: string;
   previousFinancialYearId?: string;
   unitId?: string;
+  unitType?: 'MANUFACTURING' | 'TRADING';
+  scope?: 'UNIT' | 'CONSOLIDATED';
   consolidationRunId?: string;
   sourceBalances: Map<string, LedgerResolvedBalance>;
   fsliBalances: Map<string, FSLIAggregatedBalance>;

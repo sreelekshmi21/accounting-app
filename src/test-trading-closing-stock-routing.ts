@@ -19,16 +19,19 @@ import Database from 'better-sqlite3';
 import { seedStandardFSLIs } from './database';
 import { ensureReportingHierarchyTables, generateReportingHierarchyData } from './reporting-hierarchy-engine';
 import {
+  createAdjustment,
   createClosingStockAdjustment,
   submitAdjustmentForReview,
   approveAdjustment,
   applyAdjustment,
+  reverseAdjustment,
   setUnitType,
   getUnitType,
   realignTradingClosingStockAdjustments,
 } from './adjustments-engine';
 import { generateFinancialStatements } from './financial-statement-engine';
-import { runFinalValidation } from './final-validation-engine';
+import { generateNotesData } from './notes-engine';
+import { runFinalValidation, VALIDATION_IDS } from './final-validation-engine';
 import { createExecutiveTestDatabase } from './test-dashboard-executive';
 import { compileUnitConsolidatedReportingData } from './dashboard-reporting-engine';
 
@@ -560,6 +563,235 @@ export function runTradingClosingStockRoutingTests(): {
     );
   } catch (err) {
     record('Scenario 6: Mixed Consolidated Reporting', false, `Error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // SCENARIO 7: Legacy UI-Style CA_INVENT Debit + TB Opening Stock in Trading Unit (Zero Duplicate in Note 25)
+  // ───────────────────────────────────────────────────────────────────────────
+  try {
+    const db = createTestDatabase();
+
+    const trdId = 'unit-trd-legacy-ui';
+    db.prepare(`
+      INSERT INTO Unit (id, entity_id, unit_name, created_at)
+      VALUES (?, 'default-entity', 'Andarkottaram Trading Store', datetime('now'))
+    `).run(trdId);
+    setUnitType(db, trdId, 'TRADING');
+
+    // Simulate Tally Opening Stock classified under EXP_CHG_INV_OP_MFG + Purchases under EXP_PUR_STOCK
+    addTestLedger(db, 'led-trd7-op', trdId, 'Opening Stock', 'EXP_CHG_INV_OP_MFG', 70000, 0);
+    addTestLedger(db, 'led-trd7-pur', trdId, 'Purchases', 'EXP_PUR_STOCK', 200000, 0);
+    addTestLedger(db, 'led-trd7-cred', trdId, 'Trade Creditors', 'CL_TRADE_PAY', 0, 270000);
+
+    // Simulate existing adjustment where UI previously defaulted Debit to CA_INVENT and Credit to EXP_TRD_CL_STOCK
+    const caInventRow = db.prepare("SELECT id FROM FSLI WHERE fsli_code = 'CA_INVENT' LIMIT 1").get() as { id: string };
+    const trdClRow = db.prepare("SELECT id FROM FSLI WHERE fsli_code = 'EXP_TRD_CL_STOCK' LIMIT 1").get() as { id: string };
+
+    const adj = createAdjustment(db, {
+      unitId: trdId,
+      financialYearId: 'fy-2025-26',
+      adjustmentDate: '2026-03-31',
+      adjustmentType: 'Closing Stock',
+      stockCategory: 'TRADING_GOODS',
+      isClosingStock: true,
+      closingStockValue: 90000,
+      narration: 'Existing closing stock as at 31/03/2026',
+      lines: [
+        { ledgerName: 'Closing Stock (Inventories)', fsliId: caInventRow.id, debit: 90000, credit: 0 },
+        { ledgerName: 'Closing Stock (Trading Goods — Cost of Sales)', fsliId: trdClRow.id, debit: 0, credit: 90000 },
+      ],
+    });
+    submitAdjustmentForReview(db, adj.id, 'User');
+    approveAdjustment(db, adj.id, 'Manager');
+    applyAdjustment(db, adj.id, 'Accountant');
+
+    // Do NOT delete or rewrite the adjustment — test reporting calculation directly
+    const rep = generateReportingHierarchyData(db, 'fy-2025-26', { scope: 'UNIT', unitId: trdId });
+    const notes = generateNotesData(db, 'fy-2025-26', { scope: 'UNIT', unitId: trdId });
+    const val = runFinalValidation(db, 'fy-2025-26', { scope: 'UNIT', unitId: trdId });
+
+    const note17 = notes.notes.find(n => n.noteNumber === 17);
+    const note25 = notes.notes.find(n => n.noteNumber === 25);
+    const note29 = notes.notes.find(n => n.noteNumber === 29);
+    const n17Trade = note17?.lines.find(l => l.lineId === 'n17-trade')?.cyAmount;
+    const doubleCountRes = val.results.find(r => r.validation_id === VALIDATION_IDS.STOCK_MOVEMENT_DOUBLE_COUNT);
+
+    const passed =
+      note17?.cyTotal === 90000 &&
+      n17Trade === 90000 &&
+      note29?.cyTotal === 180000 &&
+      note25?.cyTotal === 0 &&
+      rep.calculatedSchedules.stockMovement.totalClosingStock === 0 &&
+      rep.calculatedSchedules.stockMovement.totalOpeningStock === 0 &&
+      rep.balanceSheetDifference === 0 &&
+      doubleCountRes?.status === 'PASS';
+
+    record(
+      'Scenario 7: Legacy UI-Style CA_INVENT + TB Opening Stock Isolation',
+      passed,
+      'Note 17 Trading = ₹90,000, Note 29 COGS = ₹1,80,000, Note 25 = ₹0 without modifying existing adjustment records',
+      {
+        note17Total: note17?.cyTotal,
+        n17Trade,
+        note25Total: note25?.cyTotal,
+        note29Total: note29?.cyTotal,
+        bsDiff: rep.balanceSheetDifference,
+        doubleCountValidation: doubleCountRes?.status,
+      }
+    );
+  } catch (err) {
+    record('Scenario 7: Legacy UI-Style CA_INVENT + TB Opening Stock Isolation', false, `Error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // SCENARIO 8: Trading Unit with Zero Opening Stock & Reversal Verification
+  // ───────────────────────────────────────────────────────────────────────────
+  try {
+    const db = createTestDatabase();
+
+    const trdZeroId = 'unit-trd-zero-op';
+    db.prepare(`
+      INSERT INTO Unit (id, entity_id, unit_name, created_at)
+      VALUES (?, 'default-entity', 'Zero Opening Trading Unit', datetime('now'))
+    `).run(trdZeroId);
+    setUnitType(db, trdZeroId, 'TRADING');
+
+    addTestLedger(db, 'led-z-cred', trdZeroId, 'Trade Creditors', 'CL_TRADE_PAY', 0, 100000);
+    addTestLedger(db, 'led-z-bank', trdZeroId, 'Bank Account', 'CA_BANK_BAL', 100000, 0);
+
+    const adj = createClosingStockAdjustment(db, {
+      unitId: trdZeroId,
+      financialYearId: 'fy-2025-26',
+      closingStockValue: 50000,
+      stockCategory: 'TRADING_GOODS',
+      adjustmentDate: '2026-03-31',
+      narration: 'Closing Stock ₹50,000 with zero opening stock',
+    });
+    submitAdjustmentForReview(db, adj.id, 'User');
+    approveAdjustment(db, adj.id, 'Manager');
+    applyAdjustment(db, adj.id, 'Accountant');
+
+    const notes = generateNotesData(db, 'fy-2025-26', { scope: 'UNIT', unitId: trdZeroId });
+    const note17 = notes.notes.find(n => n.noteNumber === 17);
+    const note25 = notes.notes.find(n => n.noteNumber === 25);
+    const note29 = notes.notes.find(n => n.noteNumber === 29);
+
+    const beforeRevOk =
+      note17?.cyTotal === 50000 &&
+      note29?.lines.find(l => l.lineId === 'n29-op-trd')?.cyAmount === 0 &&
+      note29?.lines.find(l => l.lineId === 'n29-cl-trd')?.cyAmount === 50000 &&
+      note29?.cyTotal === -50000 &&
+      note25?.cyTotal === 0;
+
+    // Now reverse the adjustment and verify Note 29 lessClosingStock returns to 0
+    reverseAdjustment(db, adj.id, 'Verify reversal clears closing stock', 'Accountant');
+    const repAfterRev = generateReportingHierarchyData(db, 'fy-2025-26', { scope: 'UNIT', unitId: trdZeroId });
+    const afterRevOk =
+      repAfterRev.calculatedSchedules.tradingCOGS.lessClosingStockTrading === 0 &&
+      repAfterRev.calculatedSchedules.stockMovement.netIncreaseDecreaseTotal === 0;
+
+    record(
+      'Scenario 8: Trading Unit Zero Opening Stock & Reversal',
+      beforeRevOk && afterRevOk,
+      'Zero opening stock deducted ₹50,000 closing stock once in Note 29, zero in Note 25, and cleanly zeroed on reversal',
+      {
+        note17Total: note17?.cyTotal,
+        note29COGS: note29?.cyTotal,
+        note25Total: note25?.cyTotal,
+        closingAfterReversal: repAfterRev.calculatedSchedules.tradingCOGS.lessClosingStockTrading,
+      }
+    );
+  } catch (err) {
+    record('Scenario 8: Trading Unit Zero Opening Stock & Reversal', false, `Error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // SCENARIO 9: Prompt Consolidated Exact Numbers (Mfg Op 40k/Cl 100k + Trading Op 70k/Pur 200k/Cl 90k)
+  // ───────────────────────────────────────────────────────────────────────────
+  try {
+    const db = createTestDatabase();
+    const baselineFs = generateFinancialStatements(db, 'fy-2025-26', { scope: 'CONSOLIDATED' });
+    const baselineSurplus = baselineFs.incomeExpenditure.netSurplusCY;
+
+    // Unit 1: Manufacturing
+    const mfgId = 'unit-mfg-s9';
+    db.prepare(`INSERT INTO Unit (id, entity_id, unit_name, created_at) VALUES (?, 'default-entity', 'Manufacturing Plant 1', datetime('now'))`).run(mfgId);
+    setUnitType(db, mfgId, 'MANUFACTURING');
+    addTestLedger(db, 'l-s9-mfg-op', mfgId, 'Opening FG', 'EXP_CHG_INV_OP_MFG', 40000, 0);
+    addTestLedger(db, 'l-s9-mfg-cap', mfgId, 'Capital', 'EQ_CAP_FUND', 0, 40000);
+
+    const adjMfg = createClosingStockAdjustment(db, {
+      unitId: mfgId,
+      financialYearId: 'fy-2025-26',
+      closingStockValue: 100000,
+      stockCategory: 'FINISHED_GOODS',
+      adjustmentDate: '2026-03-31',
+    });
+    submitAdjustmentForReview(db, adjMfg.id, 'User');
+    approveAdjustment(db, adjMfg.id, 'Manager');
+    applyAdjustment(db, adjMfg.id, 'Accountant');
+
+    // Unit 2: Trading (including mixed UI-style CA_INVENT debit edge case -> still must not hit Note 25)
+    const trdId = 'unit-trd-s9';
+    db.prepare(`INSERT INTO Unit (id, entity_id, unit_name, created_at) VALUES (?, 'default-entity', 'Trading Division 1', datetime('now'))`).run(trdId);
+    setUnitType(db, trdId, 'TRADING');
+    addTestLedger(db, 'l-s9-trd-op', trdId, 'Opening Stock', 'EXP_TRD_OP_STOCK', 70000, 0);
+    addTestLedger(db, 'l-s9-trd-pur', trdId, 'Purchases', 'EXP_PUR_STOCK', 200000, 0);
+    addTestLedger(db, 'l-s9-trd-crd', trdId, 'Creditors', 'CL_TRADE_PAY', 0, 270000);
+
+    const adjTrd = createClosingStockAdjustment(db, {
+      unitId: trdId,
+      financialYearId: 'fy-2025-26',
+      closingStockValue: 90000,
+      stockCategory: 'TRADING_GOODS',
+      adjustmentDate: '2026-03-31',
+    });
+    submitAdjustmentForReview(db, adjTrd.id, 'User');
+    approveAdjustment(db, adjTrd.id, 'Manager');
+    applyAdjustment(db, adjTrd.id, 'Accountant');
+
+    const fs = generateFinancialStatements(db, 'fy-2025-26', { scope: 'CONSOLIDATED' });
+    const notes = generateNotesData(db, 'fy-2025-26', { scope: 'CONSOLIDATED' });
+    const val = runFinalValidation(db, 'fy-2025-26', { scope: 'CONSOLIDATED' });
+
+    const note17 = notes.notes.find(n => n.noteNumber === 17);
+    const note25 = notes.notes.find(n => n.noteNumber === 25);
+    const note29 = notes.notes.find(n => n.noteNumber === 29);
+
+    const ieNote25Line = fs.incomeExpenditure.lines.find(l => l.statementLineId === 'ie-inc-25');
+    const ieNote29Line = fs.incomeExpenditure.lines.find(l => l.statementLineId === 'ie-exp-29');
+    const dcCheck = val.results.find(r => r.validation_id === VALIDATION_IDS.STOCK_MOVEMENT_DOUBLE_COUNT);
+
+    const expectedNetSurplus = baselineSurplus + 60000 - 180000;
+    const passed =
+      note17?.cyTotal === 190000 &&
+      note17?.lines.find(l => l.lineId === 'n17-fg')?.cyAmount === 100000 &&
+      note17?.lines.find(l => l.lineId === 'n17-trade')?.cyAmount === 90000 &&
+      note25?.cyTotal === 60000 &&
+      note29?.cyTotal === 180000 &&
+      ieNote25Line?.cyAmount === 60000 &&
+      ieNote29Line?.cyAmount === 180000 &&
+      fs.incomeExpenditure.netSurplusCY === expectedNetSurplus &&
+      fs.balanceSheet.differenceCY === 0 &&
+      dcCheck?.status === 'PASS';
+
+    record(
+      'Scenario 9: Exact Consolidated P&L Verification (Mfg + Trading)',
+      passed,
+      'Note 17 = ₹1,90,000 (FG 1L + Trade 90k), Note 25 = ₹60,000, Note 29 = ₹1,80,000, Net Surplus delta = -₹1,20,000, Zero Duplicate Credit',
+      {
+        note17Total: note17?.cyTotal,
+        note25Total: note25?.cyTotal,
+        note29Total: note29?.cyTotal,
+        baselineSurplus,
+        expectedNetSurplus,
+        netSurplus: fs.incomeExpenditure.netSurplusCY,
+        bsDiff: fs.balanceSheet.differenceCY,
+        doubleCountStatus: dcCheck?.status,
+      }
+    );
+  } catch (err) {
+    record('Scenario 9: Exact Consolidated P&L Verification (Mfg + Trading)', false, `Error: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const passedTests = results.filter(r => r.passed).length;

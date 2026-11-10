@@ -1279,14 +1279,14 @@ export function realignTradingClosingStockAdjustments(database: Database.Databas
     for (const adj of adjRows) {
       const unitType = getUnitType(database, adj.unit_id);
       if (unitType === 'TRADING') {
-        database.prepare(`
+        const res1 = database.prepare(`
           UPDATE AdjustmentLine
           SET fsli_id = ?, fsli_code = 'CA_INVENT_TRD', fsli_name = 'Inventories — Trading Goods'
           WHERE adjustment_id = ? AND debit > 0
             AND (fsli_code = 'CA_INVENT' OR fsli_code = 'CA_INVENT_FG' OR fsli_code IS NULL)
         `).run(trdAsset.id, adj.id);
 
-        database.prepare(`
+        const res2 = database.prepare(`
           UPDATE AdjustmentLine
           SET fsli_id = ?, fsli_code = 'EXP_TRD_CL_STOCK', fsli_name = 'Closing Stock — Trading Goods'
           WHERE adjustment_id = ? AND credit > 0
@@ -1294,10 +1294,12 @@ export function realignTradingClosingStockAdjustments(database: Database.Databas
         `).run(trdExpense.id, adj.id);
 
         try {
-          database.prepare(`UPDATE Adjustment SET stock_category = 'TRADING_GOODS' WHERE id = ?`).run(adj.id);
+          database.prepare(`UPDATE Adjustment SET stock_category = 'TRADING_GOODS' WHERE id = ? AND (stock_category IS NULL OR stock_category != 'TRADING_GOODS')`).run(adj.id);
         } catch {}
 
-        count++;
+        if (res1.changes > 0 || res2.changes > 0) {
+          count++;
+        }
       }
     }
   } catch (err) {
@@ -1545,11 +1547,16 @@ export function getAdjustmentsWorkbenchData(
   const activeFyId = activeFy.id;
 
   // 2. Fetch Units
-  const units = database.prepare(`
+  const unitRows = database.prepare(`
     SELECT id, unit_name
     FROM Unit
     ORDER BY unit_name ASC
   `).all() as Array<{ id: string; unit_name: string }>;
+  const units = unitRows.map((u) => ({
+    id: u.id,
+    unitName: u.unit_name,
+    unitType: getUnitType(database, u.id),
+  }));
 
   // 3. Fetch Active FSLIs (Mapped to camelCase FSLIRecord)
   const fsliRows = database.prepare(`
@@ -1668,7 +1675,7 @@ export function getAdjustmentsWorkbenchData(
     financialYears: fyRows.map((f) => ({ id: f.id, yearLabel: f.year_label, hasData: f.balance_count > 0 })),
     activeFinancialYearId: activeFyId,
     activeFinancialYearLabel: activeFy.year_label,
-    units: units.map((u) => ({ id: u.id, unitName: u.unit_name })),
+    units: units.map((u) => ({ id: u.id, unitName: u.unitName, unitType: u.unitType })),
     fslis,
     availableLedgers: availableLedgers.map((l) => ({
       id: l.id,

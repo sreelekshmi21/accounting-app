@@ -24,9 +24,28 @@ export interface StockMovementResult {
 }
 
 export function calculateStockMovement(context: ScheduleCalculationContext): StockMovementResult {
+  // Trading units never report stock movement in Note 25 (Trading stock routes strictly to Note 17 & Note 29)
+  if (context.scope === 'UNIT' && context.unitType === 'TRADING') {
+    return {
+      scheduleCode: 'SCH_25',
+      categories: [
+        { category: 'Manufacturing Units', closingStock: 0, openingStock: 0, netIncreaseDecrease: 0 },
+        { category: 'WIP', closingStock: 0, openingStock: 0, netIncreaseDecrease: 0 },
+        { category: 'Other than Manufacturing & Trading Units', closingStock: 0, openingStock: 0, netIncreaseDecrease: 0 },
+      ],
+      totalClosingStock: 0,
+      totalOpeningStock: 0,
+      netIncreaseDecreaseTotal: 0,
+      pyTotalClosingStock: 0,
+      pyTotalOpeningStock: 0,
+      pyNetIncreaseDecreaseTotal: 0,
+    };
+  }
+
   // Source nodes for Closing Stock: N_25_CL_MFG, N_25_CL_WIP, N_25_CL_OTH
   // Source nodes for Opening Stock: N_25_OP_MFG, N_25_OP_WIP, N_25_OP_OTH
-  // Also cross-checks with Note 17 inventories (N_17_FG, N_17_RM, N_17_WIP, N_17_OTH)
+  // Also cross-checks with Note 17 non-trading inventories (N_17_FG, N_17_WIP, N_17_OTH).
+  // Note: N_17_TRADE and N_29_* are strictly excluded from Note 25.
   // Helper to get net balance according to node nature
   const getClBalance = (clNodeCode: string, invNodeCodes: string | string[]): number => {
     const clNode = context.nodeBalances.get(clNodeCode);
@@ -57,11 +76,11 @@ export function calculateStockMovement(context: ScheduleCalculationContext): Sto
     return totalInv;
   };
 
-  const clMfg = getClBalance('N_25_CL_MFG', ['N_17_FG', 'N_17_RM']);
+  const clMfg = getClBalance('N_25_CL_MFG', 'N_17_FG');
   const clWip = getClBalance('N_25_CL_WIP', 'N_17_WIP');
   const clOth = getClBalance('N_25_CL_OTH', 'N_17_OTH');
 
-  const opMfg = getOpBalance('N_25_OP_MFG', 'N_25_CL_MFG', ['N_17_FG', 'N_17_RM']);
+  const opMfg = getOpBalance('N_25_OP_MFG', 'N_25_CL_MFG', 'N_17_FG');
   const opWip = getOpBalance('N_25_OP_WIP', 'N_25_CL_WIP', 'N_17_WIP');
   const opOth = getOpBalance('N_25_OP_OTH', 'N_25_CL_OTH', 'N_17_OTH');
 

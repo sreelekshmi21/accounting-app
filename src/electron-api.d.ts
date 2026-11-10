@@ -386,7 +386,7 @@ export interface MappingWorkbenchData {
   financialYears: Array<{ id: string; yearLabel: string }>;
   activeFinancialYearId: string;
   activeFinancialYearLabel: string;
-  units: Array<{ id: string; unitName: string }>;
+  units: Array<{ id: string; unitName: string; unitType?: string }>;
   activeUnitId?: string | null;
   importBatches: Array<{
     id: string;
@@ -1335,7 +1335,7 @@ export interface RegroupingWorkbenchData {
   financialYears: { id: string; yearLabel: string; hasData: boolean }[];
   activeFinancialYearId: string;
   activeFinancialYearLabel: string;
-  units: Array<{ id: string; unitName: string }>;
+  units: Array<{ id: string; unitName: string; unitType?: string }>;
   activeUnitId?: string | null;
   importBatches: Array<{
     id: string;
@@ -1458,7 +1458,7 @@ export interface ClassificationData {
   financialYears: { id: string; yearLabel: string; hasData: boolean }[];
   activeFinancialYearId: string;
   activeFinancialYearLabel: string;
-  units: Array<{ id: string; unitName: string }>;
+  units: Array<{ id: string; unitName: string; unitType?: string }>;
   activeUnitId?: string | null;
   importBatches: Array<{
     id: string;
@@ -1634,7 +1634,7 @@ export interface AdjustmentsWorkbenchData {
   financialYears: { id: string; yearLabel: string; hasData: boolean }[];
   activeFinancialYearId: string;
   activeFinancialYearLabel: string;
-  units: Array<{ id: string; unitName: string }>;
+  units: Array<{ id: string; unitName: string; unitType?: string }>;
   fslis: FSLIRecord[];
   availableLedgers: Array<{ id: string; ledgerName: string; unitId: string; tallyGroupName?: string | null }>;
   summary: AdjustmentsWorkbenchSummary;

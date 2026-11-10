@@ -469,7 +469,6 @@ export const STANDARD_FSLI_CATALOG: StandardFSLIDefinition[] = [
     category: 'Expense',
     subCategory: 'Operating Expenses',
     displayOrder: 527,
-    parentCode: 'EXP_CHG_INV',
   },
   {
     code: 'EXP_TRD_CL_STOCK',
@@ -477,7 +476,6 @@ export const STANDARD_FSLI_CATALOG: StandardFSLIDefinition[] = [
     category: 'Expense',
     subCategory: 'Operating Expenses',
     displayOrder: 528,
-    parentCode: 'EXP_CHG_INV',
   },
   // ── Inventories — Child FSLIs (Note 17 component routing) ──────────
   {

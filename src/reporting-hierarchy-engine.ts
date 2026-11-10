@@ -4,6 +4,7 @@
  */
 
 import Database from 'better-sqlite3';
+import { getUnitType } from './adjustments-engine';
 import {
   REPORTING_STATEMENTS,
   REPORTING_SCHEDULES,
@@ -402,6 +403,9 @@ export function ensureReportingHierarchyTables(db: Database.Database): void {
       }
     }
 
+    // Ensure Note 29 Trading stock FSLIs remain detached from Note 25 parent (EXP_CHG_INV)
+    db.prepare(`UPDATE FSLI SET parent_fsli_id = NULL WHERE fsli_code IN ('EXP_TRD_OP_STOCK', 'EXP_TRD_CL_STOCK') AND parent_fsli_id IS NOT NULL`).run();
+
     const insertMapping = db.prepare(`
       INSERT OR REPLACE INTO FSLIToReportingNode (id, fsli_id, reporting_node_id, mapping_condition, is_default, created_at)
       VALUES (?, ?, ?, ?, 1, ?)
@@ -633,6 +637,25 @@ export function generateReportingHierarchyData(
     // All units
     const uRows = db.prepare('SELECT id FROM Unit').all() as Array<{ id: string }>;
     activeUnitIds = uRows.map((u) => u.id);
+  }
+
+  // Resolve business classification per unit (TRADING vs MANUFACTURING)
+  const unitTypeMap = new Map<string, 'MANUFACTURING' | 'TRADING'>();
+  for (const uid of activeUnitIds) {
+    unitTypeMap.set(uid, getUnitType(db, uid));
+  }
+
+  // Isolates Trading units & trading stock adjustments from Note 25 / Note 17 FG fallbacks
+  function applyTradingNodeIsolation(
+    nodeCode: string | null,
+    isTradingContext: boolean,
+    hasExplicitOverride: boolean,
+  ): string | null {
+    if (!isTradingContext || hasExplicitOverride || !nodeCode) return nodeCode;
+    if (nodeCode === 'N_17_FG' || nodeCode === 'N_17_OTH') return 'N_17_TRADE';
+    if (nodeCode === 'N_25_OP_MFG' || nodeCode === 'N_25_OP_WIP' || nodeCode === 'N_25_OP_OTH') return 'N_29_OP_TRD';
+    if (nodeCode === 'N_25_CL_MFG' || nodeCode === 'N_25_CL_WIP' || nodeCode === 'N_25_CL_OTH') return 'N_29_CL_TRD';
+    return nodeCode;
   }
 
   // 2. Multi-Batch Safe Query: Find active/selected import batch per Unit + FY
@@ -898,6 +921,9 @@ export function generateReportingHierarchyData(
       fsliEntry.cyCredit += cr;
       fsliEntry.ledgerCount++;
 
+      const isTradingUnit = unitTypeMap.get(uid) === 'TRADING';
+      const hasOverride = Boolean(lr.override_node_id);
+
       // Check if this mapping splits debit and credit (e.g. Branch / Divisions)
       if (targetMapping?.debitNodeCode && targetMapping?.creditNodeCode && (dr > 0 || cr > 0)) {
         if (dr > 0 && nodeMap.has(targetMapping.debitNodeCode)) {
@@ -935,7 +961,8 @@ export function generateReportingHierarchyData(
           });
         }
       } else {
-        const targetNodeCode = targetMapping?.defaultNodeCode || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+        const rawTargetNodeCode = targetMapping?.defaultNodeCode || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+        const targetNodeCode = applyTradingNodeIsolation(rawTargetNodeCode, isTradingUnit, hasOverride);
         if (targetNodeCode && nodeMap.has(targetNodeCode)) {
           const nodeEntry = nodeMap.get(targetNodeCode)!;
           nodeEntry.cyDebit += dr;
@@ -958,7 +985,8 @@ export function generateReportingHierarchyData(
         }
       }
 
-      const primaryNodeCode = targetMapping?.defaultNodeCode || (dr >= cr ? targetMapping?.debitNodeCode : targetMapping?.creditNodeCode) || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+      const rawPrimaryNodeCode = targetMapping?.defaultNodeCode || (dr >= cr ? targetMapping?.debitNodeCode : targetMapping?.creditNodeCode) || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+      const primaryNodeCode = applyTradingNodeIsolation(rawPrimaryNodeCode, isTradingUnit, hasOverride);
 
       sourceBalances.set(lr.ledger_id, {
         ledgerId: lr.ledger_id,
@@ -990,19 +1018,56 @@ export function generateReportingHierarchyData(
   }
 
   // 6. Aggregate Phase 8 Applied Adjustments (and Reversed)
+  const adjHasStockCategory = (() => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(Adjustment)').all() as Array<{ name: string }>;
+      return cols.some(c => c.name === 'stock_category');
+    } catch { return false; }
+  })();
+  const adjLineHasFsliCode = (() => {
+    try {
+      const cols = db.prepare('PRAGMA table_info(AdjustmentLine)').all() as Array<{ name: string }>;
+      return cols.some(c => c.name === 'fsli_code');
+    } catch { return false; }
+  })();
+
   for (const uid of activeUnitIds) {
-    const adjRows = db.prepare(`
+    const isTradingUnit = unitTypeMap.get(uid) === 'TRADING';
+    const adjLineRows = db.prepare(`
       SELECT
+        a.id as adjustment_id,
+        ${adjHasStockCategory ? 'a.stock_category,' : 'NULL as stock_category,'}
         al.fsli_id,
-        SUM(al.debit) as adj_debit,
-        SUM(al.credit) as adj_credit
+        ${adjLineHasFsliCode ? 'al.fsli_code,' : 'NULL as fsli_code,'}
+        al.debit as adj_debit,
+        al.credit as adj_credit
       FROM AdjustmentLine al
       JOIN Adjustment a ON al.adjustment_id = a.id
       WHERE a.financial_year_id = ? AND a.unit_id = ? AND a.status IN ('Applied', 'Reversed')
-      GROUP BY al.fsli_id
-    `).all(financialYearId, uid) as Array<{ fsli_id: string; adj_debit: number; adj_credit: number }>;
+    `).all(financialYearId, uid) as Array<{
+      adjustment_id: string;
+      stock_category: string | null;
+      fsli_id: string;
+      fsli_code: string | null;
+      adj_debit: number;
+      adj_credit: number;
+    }>;
 
-    for (const ar of adjRows) {
+    // Identify any adjustment explicitly tagged as TRADING_GOODS or carrying trading stock FSLIs
+    const tradingAdjIds = new Set<string>();
+    for (const ar of adjLineRows) {
+      const fCode = ar.fsli_code || (ar.fsli_id ? fsliMap.get(ar.fsli_id)?.fsliCode : undefined);
+      if (
+        ar.stock_category === 'TRADING_GOODS' ||
+        fCode === 'EXP_TRD_CL_STOCK' ||
+        fCode === 'CA_INVENT_TRD' ||
+        fCode === 'EXP_TRD_OP_STOCK'
+      ) {
+        tradingAdjIds.add(ar.adjustment_id);
+      }
+    }
+
+    for (const ar of adjLineRows) {
       const dr = Number(ar.adj_debit) || 0;
       const cr = Number(ar.adj_credit) || 0;
       if (fsliMap.has(ar.fsli_id)) {
@@ -1011,18 +1076,22 @@ export function generateReportingHierarchyData(
         fEntry.cyCredit += cr;
       }
       if (ar.fsli_id) {
+        const isTradingAdj = isTradingUnit || ar.stock_category === 'TRADING_GOODS' || tradingAdjIds.has(ar.adjustment_id);
         const m = resolveNodeMappingForFsli(ar.fsli_id);
         if (m?.debitNodeCode && m?.creditNodeCode && (dr > 0 || cr > 0)) {
-          if (dr > 0 && nodeMap.has(m.debitNodeCode)) {
-            const debNode = nodeMap.get(m.debitNodeCode)!;
+          const debNodeCode = applyTradingNodeIsolation(m.debitNodeCode, isTradingAdj, false);
+          const credNodeCode = applyTradingNodeIsolation(m.creditNodeCode, isTradingAdj, false);
+          if (dr > 0 && debNodeCode && nodeMap.has(debNodeCode)) {
+            const debNode = nodeMap.get(debNodeCode)!;
             debNode.cyDebit += dr;
           }
-          if (cr > 0 && nodeMap.has(m.creditNodeCode)) {
-            const credNode = nodeMap.get(m.creditNodeCode)!;
+          if (cr > 0 && credNodeCode && nodeMap.has(credNodeCode)) {
+            const credNode = nodeMap.get(credNodeCode)!;
             credNode.cyCredit += cr;
           }
         } else {
-          const nodeCode = resolveNodeCodeForFsli(ar.fsli_id);
+          const rawNodeCode = resolveNodeCodeForFsli(ar.fsli_id);
+          const nodeCode = applyTradingNodeIsolation(rawNodeCode, isTradingAdj, false);
           if (nodeCode && nodeMap.has(nodeCode)) {
             const nEntry = nodeMap.get(nodeCode)!;
             nEntry.cyDebit += dr;
@@ -1138,6 +1207,7 @@ export function generateReportingHierarchyData(
         fEntry.pyDebit += dr;
         fEntry.pyCredit += cr;
 
+        const isTradingPyUnit = unitTypeMap.get(uid) === 'TRADING';
         if (targetMapping?.debitNodeCode && targetMapping?.creditNodeCode && (dr > 0 || cr > 0)) {
           if (dr > 0 && nodeMap.has(targetMapping.debitNodeCode)) {
             const debNode = nodeMap.get(targetMapping.debitNodeCode)!;
@@ -1148,7 +1218,8 @@ export function generateReportingHierarchyData(
             credNode.pyCredit += cr;
           }
         } else {
-          const targetNodeCode = targetMapping?.defaultNodeCode || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+          const rawTargetNodeCode = targetMapping?.defaultNodeCode || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+          const targetNodeCode = applyTradingNodeIsolation(rawTargetNodeCode, isTradingPyUnit, false);
           if (targetNodeCode && nodeMap.has(targetNodeCode)) {
             const nEntry = nodeMap.get(targetNodeCode)!;
             nEntry.pyDebit += dr;
@@ -1215,6 +1286,8 @@ export function generateReportingHierarchyData(
     financialYearId,
     previousFinancialYearId: pyId,
     unitId,
+    unitType: scope === 'UNIT' && unitId && unitId !== 'ALL' ? unitTypeMap.get(unitId) : undefined,
+    scope,
     consolidationRunId,
     sourceBalances,
     fsliBalances: typedFsliBalances,

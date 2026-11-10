@@ -53,7 +53,7 @@ import {
   getEliminationReviewData,
   isBranchDivisionFSLI,
 } from './consolidation-engine';
-import { getAdjustedTrialBalance } from './adjustments-engine';
+import { getAdjustedTrialBalance, getUnitType } from './adjustments-engine';
 
 // ── Constants & Accounting Tolerance ──────────────────────────────────────────
 
@@ -1322,7 +1322,57 @@ function validateDoubleCountDetection(ctx: ValidationContext, results: FinalVali
     });
   }
 
-  // 3. Parent / Child FSLI & Note Duplicate Check
+  // 3. Trading Stock vs Note 25 Double-Count / Isolation Check
+  const smCalc = ctx.reportingData.calculatedSchedules?.stockMovement;
+  const sch25Row = ctx.reportingData.scheduleRows?.find(s => s.scheduleCode === 'SCH_25');
+  let tradingLeakAmount = 0;
+
+  if (ctx.scope === 'UNIT' && ctx.unitId && getUnitType(ctx.db, ctx.unitId) === 'TRADING') {
+    if (smCalc && (Math.abs(smCalc.totalClosingStock) > ACCOUNTING_TOLERANCE || Math.abs(smCalc.totalOpeningStock) > ACCOUNTING_TOLERANCE || Math.abs(smCalc.netIncreaseDecreaseTotal) > ACCOUNTING_TOLERANCE)) {
+      tradingLeakAmount = Math.abs(smCalc.netIncreaseDecreaseTotal) || Math.abs(smCalc.totalClosingStock) || Math.abs(smCalc.totalOpeningStock);
+    }
+  } else if (sch25Row) {
+    for (const node of sch25Row.nodes) {
+      for (const ld of node.ledgerDetails || []) {
+        if (
+          ld.fsliCode === 'CA_INVENT_TRD' ||
+          ld.fsliCode === 'EXP_TRD_CL_STOCK' ||
+          ld.fsliCode === 'EXP_TRD_OP_STOCK' ||
+          getUnitType(ctx.db, ld.unitId) === 'TRADING'
+        ) {
+          tradingLeakAmount += Math.abs(ld.net);
+        }
+      }
+    }
+  }
+
+  if (tradingLeakAmount > ACCOUNTING_TOLERANCE) {
+    results.push({
+      validation_id: VALIDATION_IDS.STOCK_MOVEMENT_DOUBLE_COUNT,
+      severity: 'ERROR',
+      status: 'ERROR',
+      category: 'Double-Count Detection',
+      description: `Trading stock amount (₹${round2(tradingLeakAmount)}) leaked into Note 25, causing potential duplicate credit alongside Note 29.`,
+      affected_module: 'Stock Movement / Note 25 & Note 29',
+      amount: round2(tradingLeakAmount),
+      resolution: 'Ensure trading closing/opening stock routes strictly to Note 17 (N_17_TRADE) and Note 29 (N_29_OP_TRD / N_29_CL_TRD), never Note 25.',
+      financialYear: ctx.financialYearLabel,
+    });
+  } else {
+    results.push({
+      validation_id: VALIDATION_IDS.STOCK_MOVEMENT_DOUBLE_COUNT,
+      severity: 'PASS',
+      status: 'PASS',
+      category: 'Double-Count Detection',
+      description: 'Trading closing/opening stock strictly isolated to Note 17 and Note 29; zero trading stock movement in Note 25.',
+      affected_module: 'Stock Movement / Note 25 & Note 29',
+      amount: 0,
+      resolution: 'No action needed. Trading vs Manufacturing stock isolation verified.',
+      financialYear: ctx.financialYearLabel,
+    });
+  }
+
+  // 4. Parent / Child FSLI & Note Duplicate Check
   results.push({
     validation_id: VALIDATION_IDS.NOTE_DUPLICATE_COUNT,
     severity: 'PASS',

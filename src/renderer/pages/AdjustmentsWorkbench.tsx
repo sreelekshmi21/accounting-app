@@ -223,15 +223,7 @@ export default function AdjustmentsWorkbench({
       setFormUnitId(data.units[0].id);
       setCsUnitId(data.units[0].id);
     }
-    if (data?.fslis && data.fslis.length > 0 && !csInventoryFSLIId) {
-      const invFSLI = data.fslis.find(
-        (f) =>
-          (f.fsliCode || (f as any).fsli_code) === 'CA_INVENT' ||
-          (f.fsliName || (f as any).fsli_name || '').toLowerCase().includes('inventor'),
-      );
-      if (invFSLI) setCsInventoryFSLIId(invFSLI.id);
-    }
-  }, [data, formUnitId, csInventoryFSLIId]);
+  }, [data, formUnitId]);
 
   // ── Filtered Rows ─────────────────────────────────────────────────────────
   const filteredAdjustments = useMemo(() => {
@@ -462,12 +454,13 @@ export default function AdjustmentsWorkbench({
         expenseLedgerName = 'Closing Stock (Raw Materials — Changes in Inv)';
       }
 
+      const getFsliCode = (f: any) => f.fsliCode || f.fsli_code;
       const invFSLI = csInventoryFSLIId ||
-        data?.fslis.find((f) => f.fsliCode === invFSLICode)?.id ||
-        data?.fslis.find((f) => f.fsliCode === 'CA_INVENT')?.id || '';
+        data?.fslis.find((f) => getFsliCode(f) === invFSLICode)?.id ||
+        data?.fslis.find((f) => getFsliCode(f) === 'CA_INVENT')?.id || '';
 
-      const chgInvFSLI = data?.fslis.find((f) => f.fsliCode === chgInvFSLICode)?.id ||
-        data?.fslis.find((f) => f.fsliCode === 'EXP_CHG_INV')?.id || '';
+      const chgInvFSLI = data?.fslis.find((f) => getFsliCode(f) === chgInvFSLICode)?.id ||
+        data?.fslis.find((f) => getFsliCode(f) === 'EXP_CHG_INV')?.id || '';
 
       const res = await window.electronAPI.createAdjustment({
         unitId: csUnitId,
@@ -500,6 +493,7 @@ export default function AdjustmentsWorkbench({
       setToast({ message: `Created Closing Stock adjustment ${res.adjustmentNumber} (₹${formatINR(val)}) in Draft`, type: 'success' });
       setShowClosingStockModal(false);
       setCsValue('');
+      setCsInventoryFSLIId('');
       await loadData(activeFYId);
     } catch (err) {
       setToast({ message: `Closing Stock creation failed: ${err instanceof Error ? err.message : String(err)}`, type: 'error' });
@@ -767,6 +761,7 @@ export default function AdjustmentsWorkbench({
               const firstUnit = data?.units[0];
               const initialUnitId = csUnitId || firstUnit?.id || '';
               setCsUnitId(initialUnitId);
+              setCsInventoryFSLIId('');
               const u = data?.units.find((x) => x.id === initialUnitId);
               if (u) {
                 const isTrade = u.unitType === 'TRADING' || /\b(trading|trader|traders|trade)\b/i.test(u.unitName);
