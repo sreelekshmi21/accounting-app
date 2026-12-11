@@ -121,6 +121,11 @@ export default function ReportingHierarchyWorkbench({
     loadInit();
   }, []);
 
+  // Reset batch selection whenever FY or unit changes so stale batches from another FY are never sent
+  useEffect(() => {
+    setSelectedBatchId('');
+  }, [selectedFyId, selectedUnitId, scope]);
+
   // Fetch Report Data
   const fetchReport = useCallback(async () => {
     if (!selectedFyId) return;

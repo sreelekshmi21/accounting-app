@@ -616,6 +616,9 @@ export function generateReportingHierarchyData(
   } else if (!pyId || pyId === 'NONE' || pyId === 'null') {
     pyId = undefined;
   }
+  if (pyId === financialYearId) {
+    pyId = undefined;
+  }
 
   // Resolve Unit Name
   let unitName = 'All Units';
@@ -626,10 +629,16 @@ export function generateReportingHierarchyData(
 
   // 1. Determine Units in scope
   let activeUnitIds: string[] = [];
+  let effectiveConsolidationRunId: string | undefined = undefined;
   if (scope === 'CONSOLIDATED' && consolidationRunId) {
-    const run = db.prepare('SELECT selected_unit_ids FROM ConsolidationRun WHERE id = ?').get(consolidationRunId) as { selected_unit_ids: string } | undefined;
-    if (run) {
+    const run = db.prepare('SELECT selected_unit_ids, financial_year_id FROM ConsolidationRun WHERE id = ?').get(consolidationRunId) as { selected_unit_ids: string; financial_year_id: string } | undefined;
+    if (run && run.financial_year_id === financialYearId) {
+      effectiveConsolidationRunId = consolidationRunId;
       activeUnitIds = JSON.parse(run.selected_unit_ids || '[]');
+    } else {
+      // Selected run belongs to another FY or does not exist — fall back to all units for this FY
+      const uRows = db.prepare('SELECT id FROM Unit').all() as Array<{ id: string }>;
+      activeUnitIds = uRows.map((u) => u.id);
     }
   } else if (unitId && unitId !== 'ALL') {
     activeUnitIds = [unitId];
@@ -1104,13 +1113,13 @@ export function generateReportingHierarchyData(
     }
   }
 
-  // 7. Phase 9 Consolidation Elimination (if consolidated scope)
-  if (scope === 'CONSOLIDATED' && consolidationRunId) {
+  // 7. Phase 9 Consolidation Elimination (if consolidated scope and run belongs to this FY)
+  if (scope === 'CONSOLIDATED' && effectiveConsolidationRunId) {
     const elimRows = db.prepare(`
       SELECT fsli_id, eliminated_amount
       FROM ConsolidationElimination
       WHERE consolidation_run_id = ? AND status IN ('Applied', 'Reversed')
-    `).all(consolidationRunId) as Array<{ fsli_id: string | null; eliminated_amount: number }>;
+    `).all(effectiveConsolidationRunId) as Array<{ fsli_id: string | null; eliminated_amount: number }>;
 
     for (const er of elimRows) {
       const elimAmt = Number(er.eliminated_amount) || 0;
@@ -1144,86 +1153,158 @@ export function generateReportingHierarchyData(
     }
   }
 
-  // 8. Previous Year Balances (if pyId exists)
+  // 8. Previous Year Balances & Applied Adjustments (if pyId exists)
   if (pyId) {
     for (const uid of activeUnitIds) {
+      const isTradingPyUnit = unitTypeMap.get(uid) === 'TRADING';
+
+      // 8a. Previous Year Trial Balance Ledgers
       const pyBatch = db.prepare(`
         SELECT id FROM ImportBatch
-        WHERE entity_id = 'default-entity' AND unit_id = ? AND financial_year_id = ? AND status IN ('SUCCESS', 'Active')
+        WHERE unit_id = ? AND financial_year_id = ? AND (UPPER(status) IN ('SUCCESS', 'ACTIVE') OR status IS NULL)
         ORDER BY import_timestamp DESC LIMIT 1
       `).get(uid, pyId) as { id: string } | undefined;
-      if (!pyBatch) continue;
 
-      const pyLedgerRows = db.prepare(`
-        SELECT
-          l.id as ledger_id,
-          lb.debit as py_debit,
-          lb.credit as py_credit,
-          COALESCE(
-            CASE WHEN rr.status IN ('Applied', 'AutoApplied') THEN rr.approved_fsli_id END,
+      if (pyBatch) {
+        const pyLedgerRows = db.prepare(`
+          SELECT
+            l.id as ledger_id,
+            lb.debit as py_debit,
+            lb.credit as py_credit,
+            COALESCE(
+              CASE WHEN rr.status IN ('Applied', 'AutoApplied') THEN rr.approved_fsli_id END,
+              lc.child_fsli_id,
+              lc.final_fsli_id,
+              lm.mapped_fsli_id
+            ) as resolved_fsli_id,
             lc.child_fsli_id,
+            lc.parent_fsli_id,
             lc.final_fsli_id,
             lm.mapped_fsli_id
-          ) as resolved_fsli_id,
-          lc.child_fsli_id,
-          lc.parent_fsli_id,
-          lc.final_fsli_id,
-          lm.mapped_fsli_id
-        FROM LedgerBalance lb
-        JOIN Ledger l ON lb.ledger_id = l.id
-        LEFT JOIN RegroupingResult rr ON l.id = rr.ledger_id AND lb.financial_year_id = rr.financial_year_id
-        LEFT JOIN LedgerClassification lc ON l.id = lc.ledger_id AND lb.financial_year_id = lc.financial_year_id
-        LEFT JOIN LedgerMapping lm ON l.id = lm.ledger_id AND lb.financial_year_id = lm.financial_year_id
-        WHERE lb.financial_year_id = ? AND l.unit_id = ? AND lb.import_batch_id = ?
-      `).all(pyId, uid, pyBatch.id) as any[];
+          FROM LedgerBalance lb
+          JOIN Ledger l ON lb.ledger_id = l.id
+          LEFT JOIN RegroupingResult rr ON l.id = rr.ledger_id AND lb.financial_year_id = rr.financial_year_id
+          LEFT JOIN LedgerClassification lc ON l.id = lc.ledger_id AND lb.financial_year_id = lc.financial_year_id
+          LEFT JOIN LedgerMapping lm ON l.id = lm.ledger_id AND lb.financial_year_id = lm.financial_year_id
+          WHERE lb.financial_year_id = ? AND l.unit_id = ? AND lb.import_batch_id = ?
+        `).all(pyId, uid, pyBatch.id) as any[];
 
-      for (const lr of pyLedgerRows) {
-        const dr = Number(lr.py_debit) || 0;
-        const cr = Number(lr.py_credit) || 0;
+        for (const lr of pyLedgerRows) {
+          const dr = Number(lr.py_debit) || 0;
+          const cr = Number(lr.py_credit) || 0;
 
-        let effectiveFsliId = lr.resolved_fsli_id;
-        let targetMapping: FSLINodeMappingTarget | null = null;
-        if (effectiveFsliId) targetMapping = resolveNodeMappingForFsli(effectiveFsliId);
-        if (!targetMapping && lr.child_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.child_fsli_id);
-        if (!targetMapping && lr.parent_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.parent_fsli_id);
-        if (!targetMapping && lr.final_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.final_fsli_id);
-        if (!targetMapping && lr.mapped_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.mapped_fsli_id);
+          let effectiveFsliId = lr.resolved_fsli_id;
+          let targetMapping: FSLINodeMappingTarget | null = null;
+          if (effectiveFsliId) targetMapping = resolveNodeMappingForFsli(effectiveFsliId);
+          if (!targetMapping && lr.child_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.child_fsli_id);
+          if (!targetMapping && lr.parent_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.parent_fsli_id);
+          if (!targetMapping && lr.final_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.final_fsli_id);
+          if (!targetMapping && lr.mapped_fsli_id) targetMapping = resolveNodeMappingForFsli(lr.mapped_fsli_id);
 
-        if ((!effectiveFsliId || !fsliMap.has(effectiveFsliId)) && targetMapping) {
-          if (lr.mapped_fsli_id && fsliMap.has(lr.mapped_fsli_id)) {
-            effectiveFsliId = lr.mapped_fsli_id;
-          } else if (lr.final_fsli_id && fsliMap.has(lr.final_fsli_id)) {
-            effectiveFsliId = lr.final_fsli_id;
-          } else if (lr.parent_fsli_id && fsliMap.has(lr.parent_fsli_id)) {
-            effectiveFsliId = lr.parent_fsli_id;
+          if ((!effectiveFsliId || !fsliMap.has(effectiveFsliId)) && targetMapping) {
+            if (lr.mapped_fsli_id && fsliMap.has(lr.mapped_fsli_id)) {
+              effectiveFsliId = lr.mapped_fsli_id;
+            } else if (lr.final_fsli_id && fsliMap.has(lr.final_fsli_id)) {
+              effectiveFsliId = lr.final_fsli_id;
+            } else if (lr.parent_fsli_id && fsliMap.has(lr.parent_fsli_id)) {
+              effectiveFsliId = lr.parent_fsli_id;
+            }
+          }
+
+          const fsliId = effectiveFsliId && fsliMap.has(effectiveFsliId)
+            ? effectiveFsliId
+            : 'unmapped-pending';
+
+          const fEntry = fsliMap.get(fsliId)!;
+          fEntry.pyDebit += dr;
+          fEntry.pyCredit += cr;
+
+          if (targetMapping?.debitNodeCode && targetMapping?.creditNodeCode && (dr > 0 || cr > 0)) {
+            if (dr > 0 && nodeMap.has(targetMapping.debitNodeCode)) {
+              const debNode = nodeMap.get(targetMapping.debitNodeCode)!;
+              debNode.pyDebit += dr;
+            }
+            if (cr > 0 && nodeMap.has(targetMapping.creditNodeCode)) {
+              const credNode = nodeMap.get(targetMapping.creditNodeCode)!;
+              credNode.pyCredit += cr;
+            }
+          } else {
+            const rawTargetNodeCode = targetMapping?.defaultNodeCode || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
+            const targetNodeCode = applyTradingNodeIsolation(rawTargetNodeCode, isTradingPyUnit, false);
+            if (targetNodeCode && nodeMap.has(targetNodeCode)) {
+              const nEntry = nodeMap.get(targetNodeCode)!;
+              nEntry.pyDebit += dr;
+              nEntry.pyCredit += cr;
+            }
           }
         }
+      }
 
-        const fsliId = effectiveFsliId && fsliMap.has(effectiveFsliId)
-          ? effectiveFsliId
-          : 'unmapped-pending';
+      // 8b. Previous Year Phase 8 Applied Adjustments (and Reversed)
+      // Ensures PY closing stock adjustments flow into PY comparative statements and carry forward as CY Opening Stock.
+      const pyAdjLineRows = db.prepare(`
+        SELECT
+          a.id as adjustment_id,
+          ${adjHasStockCategory ? 'a.stock_category,' : 'NULL as stock_category,'}
+          al.fsli_id,
+          ${adjLineHasFsliCode ? 'al.fsli_code,' : 'NULL as fsli_code,'}
+          al.debit as adj_debit,
+          al.credit as adj_credit
+        FROM AdjustmentLine al
+        JOIN Adjustment a ON al.adjustment_id = a.id
+        WHERE a.financial_year_id = ? AND a.unit_id = ? AND a.status IN ('Applied', 'Reversed')
+      `).all(pyId, uid) as Array<{
+        adjustment_id: string;
+        stock_category: string | null;
+        fsli_id: string;
+        fsli_code: string | null;
+        adj_debit: number;
+        adj_credit: number;
+      }>;
 
-        const fEntry = fsliMap.get(fsliId)!;
-        fEntry.pyDebit += dr;
-        fEntry.pyCredit += cr;
+      const pyTradingAdjIds = new Set<string>();
+      for (const ar of pyAdjLineRows) {
+        const fCode = ar.fsli_code || (ar.fsli_id ? fsliMap.get(ar.fsli_id)?.fsliCode : undefined);
+        if (
+          ar.stock_category === 'TRADING_GOODS' ||
+          fCode === 'EXP_TRD_CL_STOCK' ||
+          fCode === 'CA_INVENT_TRD' ||
+          fCode === 'EXP_TRD_OP_STOCK'
+        ) {
+          pyTradingAdjIds.add(ar.adjustment_id);
+        }
+      }
 
-        const isTradingPyUnit = unitTypeMap.get(uid) === 'TRADING';
-        if (targetMapping?.debitNodeCode && targetMapping?.creditNodeCode && (dr > 0 || cr > 0)) {
-          if (dr > 0 && nodeMap.has(targetMapping.debitNodeCode)) {
-            const debNode = nodeMap.get(targetMapping.debitNodeCode)!;
-            debNode.pyDebit += dr;
-          }
-          if (cr > 0 && nodeMap.has(targetMapping.creditNodeCode)) {
-            const credNode = nodeMap.get(targetMapping.creditNodeCode)!;
-            credNode.pyCredit += cr;
-          }
-        } else {
-          const rawTargetNodeCode = targetMapping?.defaultNodeCode || targetMapping?.debitNodeCode || targetMapping?.creditNodeCode || null;
-          const targetNodeCode = applyTradingNodeIsolation(rawTargetNodeCode, isTradingPyUnit, false);
-          if (targetNodeCode && nodeMap.has(targetNodeCode)) {
-            const nEntry = nodeMap.get(targetNodeCode)!;
-            nEntry.pyDebit += dr;
-            nEntry.pyCredit += cr;
+      for (const ar of pyAdjLineRows) {
+        const dr = Number(ar.adj_debit) || 0;
+        const cr = Number(ar.adj_credit) || 0;
+        if (fsliMap.has(ar.fsli_id)) {
+          const fEntry = fsliMap.get(ar.fsli_id)!;
+          fEntry.pyDebit += dr;
+          fEntry.pyCredit += cr;
+        }
+        if (ar.fsli_id) {
+          const isTradingAdj = isTradingPyUnit || ar.stock_category === 'TRADING_GOODS' || pyTradingAdjIds.has(ar.adjustment_id);
+          const m = resolveNodeMappingForFsli(ar.fsli_id);
+          if (m?.debitNodeCode && m?.creditNodeCode && (dr > 0 || cr > 0)) {
+            const debNodeCode = applyTradingNodeIsolation(m.debitNodeCode, isTradingAdj, false);
+            const credNodeCode = applyTradingNodeIsolation(m.creditNodeCode, isTradingAdj, false);
+            if (dr > 0 && debNodeCode && nodeMap.has(debNodeCode)) {
+              const debNode = nodeMap.get(debNodeCode)!;
+              debNode.pyDebit += dr;
+            }
+            if (cr > 0 && credNodeCode && nodeMap.has(credNodeCode)) {
+              const credNode = nodeMap.get(credNodeCode)!;
+              credNode.pyCredit += cr;
+            }
+          } else {
+            const rawNodeCode = resolveNodeCodeForFsli(ar.fsli_id);
+            const nodeCode = applyTradingNodeIsolation(rawNodeCode, isTradingAdj, false);
+            if (nodeCode && nodeMap.has(nodeCode)) {
+              const nEntry = nodeMap.get(nodeCode)!;
+              nEntry.pyDebit += dr;
+              nEntry.pyCredit += cr;
+            }
           }
         }
       }

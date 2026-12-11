@@ -81,7 +81,7 @@ export default function FinancialStatementsWorkbench({
           setConsolidationRuns(cData.runs.map((r: any) => ({ id: r.id, runNumber: r.runNumber, status: r.status })));
 
           if (cData.financialYears.length > 0) {
-            setSelectedFyId(cData.financialYears[0].id);
+            setSelectedFyId((prev) => prev || contextFyId || cData.financialYears[0].id);
           }
           if (cData.units.length > 0) {
             setSelectedUnitId(cData.units[0].id);
@@ -106,11 +106,12 @@ export default function FinancialStatementsWorkbench({
       setLoading(true);
       setError(null);
 
+      const effectivePyId = selectedFyId === contextFyId ? (contextPyId || undefined) : undefined;
       const result = await window.electronAPI.getFinancialStatementsData(selectedFyId, {
         scope,
         unitId: scope === 'UNIT' ? selectedUnitId : undefined,
         consolidationRunId: scope === 'CONSOLIDATED' ? selectedRunId : undefined,
-        previousFinancialYearId: contextPyId || undefined,
+        previousFinancialYearId: effectivePyId,
       });
 
       setStatementData(result);
@@ -119,7 +120,7 @@ export default function FinancialStatementsWorkbench({
     } finally {
       setLoading(false);
     }
-  }, [selectedFyId, contextPyId, scope, selectedUnitId, selectedRunId]);
+  }, [selectedFyId, contextFyId, contextPyId, scope, selectedUnitId, selectedRunId]);
 
   useEffect(() => {
     if (selectedFyId) {

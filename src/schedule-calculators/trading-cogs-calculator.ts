@@ -55,6 +55,18 @@ export function calculateTradingCOGS(context: ScheduleCalculationContext): Tradi
 
   const cogs = op + pur - cl;
 
+  if ((op > 0 || pur > 0) && cl === 0) {
+    context.diagnostics.push({
+      scheduleCode: 'SCH_29',
+      scheduleNumber: 29,
+      type: 'INCOMPLETE_INPUT',
+      missingField: 'N_29_CL_TRD',
+      nodeCode: 'N_29_CL_TRD',
+      message: 'Closing stock adjustment for trading items is missing for the current financial year (Note 29).',
+      impact: 'Cost of Trading Items Sold is calculated without deducting current-year closing stock.',
+    });
+  }
+
   const pyOp = pyNodeOp ? (pyNodeOp.debit - pyNodeOp.credit) : 0;
   const pyPurNet = pyNodePur ? (pyNodePur.debit - pyNodePur.credit) : 0;
   const pyPur = pyPurNet !== 0 ? pyPurNet : (context.pyFsliBalances?.get('EXP_PUR_STOCK')?.debit || 0);
