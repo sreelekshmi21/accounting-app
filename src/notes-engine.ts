@@ -549,14 +549,23 @@ export function generateNotesData(
           });
         } else {
           const n = nodeMap.get(itemDef.sourceNodeCodes[0]);
+          const catMap: Record<string, { cy: number; py: number }> = {
+            'n25-cl-mfg': { cy: calc.stockMovement.categories[0]?.closingStock ?? 0, py: calc.stockMovement.categories[0]?.pyClosingStock ?? 0 },
+            'n25-cl-wip': { cy: calc.stockMovement.categories[1]?.closingStock ?? 0, py: calc.stockMovement.categories[1]?.pyClosingStock ?? 0 },
+            'n25-cl-oth': { cy: calc.stockMovement.categories[2]?.closingStock ?? 0, py: calc.stockMovement.categories[2]?.pyClosingStock ?? 0 },
+            'n25-op-mfg': { cy: calc.stockMovement.categories[0]?.openingStock ?? 0, py: calc.stockMovement.categories[0]?.pyOpeningStock ?? 0 },
+            'n25-op-wip': { cy: calc.stockMovement.categories[1]?.openingStock ?? 0, py: calc.stockMovement.categories[1]?.pyOpeningStock ?? 0 },
+            'n25-op-oth': { cy: calc.stockMovement.categories[2]?.openingStock ?? 0, py: calc.stockMovement.categories[2]?.pyOpeningStock ?? 0 },
+          };
+          const mapped = catMap[itemDef.lineId];
           lines.push({
             lineId: itemDef.lineId,
             lineLabel: itemDef.lineLabel,
             lineType: itemDef.lineType,
             depth: itemDef.depth,
             displayOrder: itemDef.displayOrder,
-            cyAmount: n ? n.cyNet : 0,
-            pyAmount: hasPY ? (n ? n.pyNet : 0) : null,
+            cyAmount: mapped ? mapped.cy : (n ? n.cyNet : 0),
+            pyAmount: hasPY ? (mapped ? mapped.py : (n ? n.pyNet : 0)) : null,
             cyStatus: n ? 'AVAILABLE' : 'SOURCE_MISSING',
             pyStatus: hasPY ? (n ? 'AVAILABLE' : 'SOURCE_MISSING') : 'PY_UNAVAILABLE',
             sourceNodeCodes: itemDef.sourceNodeCodes,
